@@ -89,6 +89,9 @@ function dir(a, b) {
   return [dx / l, dy / l];
 }
 
+// numeric cell keys: Map lookups on small integers are much cheaper than on "x,y" strings (kerbRuns does ~10^5)
+const cellKey = (x, y) => (x + 32768) * 65536 + (y + 32768);
+
 /** Spatial hash of road segments for "is this point on another road?" queries. */
 function segIndex(roads, cell = 20) {
   const grid = new Map();
@@ -98,7 +101,7 @@ function segIndex(roads, cell = 20) {
       const x0 = Math.floor(Math.min(a[0], b[0]) / cell), x1 = Math.floor(Math.max(a[0], b[0]) / cell);
       const y0 = Math.floor(Math.min(a[1], b[1]) / cell), y1 = Math.floor(Math.max(a[1], b[1]) / cell);
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-        const key = x + "," + y;
+        const key = cellKey(x, y);
         if (!grid.has(key)) grid.set(key, []);
         grid.get(key).push([ri, k]);
       }
@@ -109,7 +112,7 @@ function segIndex(roads, cell = 20) {
     near(p, fn) {
       const cx = Math.floor(p[0] / cell), cy = Math.floor(p[1] / cell);
       for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) {
-        const list = grid.get(x + "," + y);
+        const list = grid.get(cellKey(x, y));
         if (list) for (const [ri, k] of list) fn(ri, roads[ri].pts[k], roads[ri].pts[k + 1]);
       }
     },
@@ -210,9 +213,11 @@ function paverTex(size, anisotropy) {
 /** Distances along the polyline (cumulative) for each vertex. */
 function cumul(pts) { const d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + len2(pts[i - 1], pts[i])); return d; }
 
-/** Point + unit direction at arc length s. */
-function at(pts, cum, s) {
-  let i = 1; while (i < pts.length - 1 && cum[i] < s) i++;
+/** Point + unit direction at arc length s. `hint` (optional, { i }) remembers the segment for monotonic walks. */
+function at(pts, cum, s, hint) {
+  let i = hint && hint.i <= pts.length - 1 && cum[hint.i - 1] <= s ? hint.i : 1;
+  while (i < pts.length - 1 && cum[i] < s) i++;
+  if (hint) hint.i = i;
   const a = pts[i - 1], b = pts[i], L = cum[i] - cum[i - 1] || 1, t = Math.max(0, Math.min(1, (s - cum[i - 1]) / L));
   const d = dir(a, b);
   return [[a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], d];
@@ -343,8 +348,9 @@ export function kerbRuns(data, { minLen = 1.0 } = {}) {
     const P = r.pts, cum = cumul(P), total = cum[cum.length - 1];
     for (const side of [-1, 1]) {
       const off = side * (r.w / 2 + 0.3);
+      const hint = { i: 1 };
       const blocked = (s) => {
-        const [p, d] = at(P, cum, s); const q = [p[0] - d[1] * off, p[1] + d[0] * off];
+        const [p, d] = at(P, cum, s, hint); const q = [p[0] - d[1] * off, p[1] + d[0] * off];
         let hit = false;
         idx.near(q, (rj, a, b) => { if (!hit && rj !== ri && segDist(q, a, b) < roads[rj].w / 2 + 0.5) hit = true; });
         return hit;

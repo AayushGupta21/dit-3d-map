@@ -159,7 +159,7 @@ body.walking .info { bottom: 24px; left: auto; right: 14px; }
   .timepill { height: 48px; font-size: 16px; padding: 0 14px; }
   .iconbtn.round { width: 48px; height: 48px; }
   .sidebtns { flex-direction: column; right: 12px; bottom: 76px; }
-  .zoombtns { right: 12px; bottom: 236px; }
+  .zoombtns { right: 12px; bottom: 280px; } /* above the stacked Play / 2D / Photo / Lock pills */
   .sidebtns .pill { height: 42px; }
   .timepanel { bottom: 76px; }
   .hint { bottom: 140px; white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 24px); }

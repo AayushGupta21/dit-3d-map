@@ -2,10 +2,10 @@
 // Scene space: x = east (m), y = up (m), z = south (m). Data space: [x east, y north].
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { makeFacade, makeGlow, makeRoofTexture, makeTileTexture, makeGrainTexture, STYLES, FLOOR } from "./textures.js?v=1796156823";
-import { buildingDetail, facadeWalls } from "./buildingdetail.js?v=1796156823";
-import { isChanakya, buildChanakya, chanakyaLawn } from "./chanakya.js?v=1796156823";
-import { buildRoads, kerbRuns } from "./roads.js?v=1796156823";
+import { makeFacade, makeGlow, makeRoofTexture, makeTileTexture, makeGrainTexture, STYLES, FLOOR } from "./textures.js?v=1796158332";
+import { buildingDetail, facadeWalls } from "./buildingdetail.js?v=1796158332";
+import { isChanakya, buildChanakya, chanakyaLawn } from "./chanakya.js?v=1796158332";
+import { buildRoads, kerbRuns } from "./roads.js?v=1796158332";
 
 export const toV3 = (p, h = 0) => new THREE.Vector3(p[0], h, -p[1]);
 
@@ -150,32 +150,44 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
   outer.rotation.x = -Math.PI / 2; outer.position.set(cx, -0.05, -cy);
   scene.add(outer);
 
+  // Everything added to the scene from here on is static; optimizeStatic() (end of buildWorld) merges it by material.
+  const firstStatic = scene.children.length;
+
   // ---- grounds / courts ----
+  // One material per colour and one line object per line style, so the fills merge into a few draws.
   const FEATURE_COLORS = { court: "#3d5fae", parking: "#9a9c98", lawn: "#6fae45", field: "#79ad4b" };
+  const featureMats = new Map();
+  const outlinePts = [], stripePts = [];
+  const courtMats = {
+    line: new THREE.MeshBasicMaterial({ color: "#f4f1ea" }),
+    key: new THREE.MeshStandardMaterial({ color: "#c8553d", roughness: 0.9 }),
+    hoop: new THREE.MeshStandardMaterial({ color: "#e7e9ec", metalness: 0.5, roughness: 0.4 }),
+    rim: new THREE.MeshStandardMaterial({ color: "#e0582f" }),
+  };
   for (const f of data.features) {
     const col = FEATURE_COLORS[f.kind] || FEATURE_COLORS.field;
-    const m = new THREE.Mesh(flatPoly(f.pts, 0.08), new THREE.MeshStandardMaterial({ color: col, roughness: 0.95 }));
+    if (!featureMats.has(col)) featureMats.set(col, new THREE.MeshStandardMaterial({ color: col, roughness: 0.95 }));
+    const m = new THREE.Mesh(flatPoly(f.pts, 0.08), featureMats.get(col));
     m.receiveShadow = true;
     scene.add(m);
     if (f.kind !== "parking") {
-      const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(f.pts.map((p) => toV3(p, 0.12))),
-        new THREE.LineBasicMaterial({ color: "#f4f4ee", transparent: true, opacity: 0.85 }));
-      scene.add(line);
+      for (let i = 0; i < f.pts.length; i++) outlinePts.push(toV3(f.pts[i], 0.12), toV3(f.pts[(i + 1) % f.pts.length], 0.12));
     } else {
       // parking bay stripes along the long axis
       const xs = f.pts.map((p) => p[0]), ys = f.pts.map((p) => p[1]);
-      const seg = [];
       for (let y = Math.min(...ys) + 4; y < Math.max(...ys) - 4; y += 6) {
         for (let x = Math.min(...xs) + 3; x < Math.max(...xs) - 3; x += 2.6) {
-          if (pointIn([x, y], f.pts)) seg.push(toV3([x, y - 2], 0.12), toV3([x, y + 2], 0.12));
+          if (pointIn([x, y], f.pts)) stripePts.push(toV3([x, y - 2], 0.12), toV3([x, y + 2], 0.12));
         }
       }
-      scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(seg),
-        new THREE.LineBasicMaterial({ color: "#f2f2ec", transparent: true, opacity: 0.7 })));
     }
-    if (f.kind === "court" && f.pts.length === 4) courtMarkings(scene, f.pts);
+    if (f.kind === "court" && f.pts.length === 4) courtMarkings(scene, f.pts, courtMats);
     if (f.flag) addFlag(scene, f.c);
   }
+  if (outlinePts.length) scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(outlinePts),
+    new THREE.LineBasicMaterial({ color: "#f4f4ee", transparent: true, opacity: 0.85 })));
+  if (stripePts.length) scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(stripePts),
+    new THREE.LineBasicMaterial({ color: "#f2f2ec", transparent: true, opacity: 0.7 })));
 
   // ---- roads: one connected network with seamless junctions, markings and paved footpaths (roads.js) ----
   handles.roads = buildRoads(scene, data, { lite, anisotropy });
@@ -349,7 +361,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
       const im = new THREE.InstancedMesh(tg, new THREE.MeshStandardMaterial({ color: "#1c1d20", roughness: 0.5 }), tanks.length);
       const m = new THREE.Matrix4();
       tanks.forEach(([x, y, hh], i) => { m.makeTranslation(x, hh, -y); im.setMatrixAt(i, m); });
-      im.castShadow = true;
+      im.castShadow = false; // small: ~1 shadow texel from the map view
       scene.add(im);
     }
   }
@@ -367,7 +379,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
   const roundMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, flatShading: true });
   const coneMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, flatShading: true });
   handles.treeMats = { round: roundMat, conifer: coneMat };
-  const mkInst = (geo, mat, list, colorFn) => {
+  const mkInst = (geo, mat, list, colorFn, cast = true) => {
     const im = new THREE.InstancedMesh(geo, mat, list.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
     list.forEach((t, i) => {
@@ -379,14 +391,14 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
       im.setMatrixAt(i, m);
       if (colorFn) { colorFn(c); im.setColorAt(i, c); }
     });
-    im.castShadow = true; im.receiveShadow = true;
+    im.castShadow = cast; im.receiveShadow = true;
     im.instanceMatrix.needsUpdate = true;
     scene.add(im);
     return im;
   };
   const leafVar = (c) => c.setHSL(0.27 + (rnd() - 0.5) * 0.05, 0.45 + rnd() * 0.15, 0.3 + rnd() * 0.12);
   const conVar = (c) => c.setHSL(0.3 + (rnd() - 0.5) * 0.04, 0.32 + rnd() * 0.1, 0.22 + rnd() * 0.07);
-  mkInst(trunkGeo, trunkMat, trees);
+  mkInst(trunkGeo, trunkMat, trees, null, false); // thin trunks: the canopy shadow covers them
   mkInst(roundGeo, roundMat, round, leafVar);
   mkInst(coneGeo, coneMat, conif, conVar);
 
@@ -426,13 +438,75 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     scene.add(im);
     return im;
   };
-  mkLamp(poleGeo, poleMat, true);
+  mkLamp(poleGeo, poleMat, false); // 0.2 m poles are thinner than a shadow texel
   mkLamp(bulbGeo, bulbMat, false);
   const pools = mkLamp(poolGeo, poolMat, false);
   pools.renderOrder = 2;
-  handles.lamps = { bulbMat, poolMat, count: lamps.length };
+  pools.visible = false; // main.js shows the glow pools only at night (an invisible additive layer still costs fill)
+  handles.lamps = { bulbMat, poolMat, pools, count: lamps.length };
 
+  handles.merged = optimizeStatic(scene, scene.children.slice(firstStatic), handles.pickables);
   return handles;
+}
+
+// ---------- static batching ----------
+// Buildings, connectors, courts and lawn dressing are built as hundreds of small meshes (several per building).
+// Drawing them one by one costs ~2 draw calls each (colour + shadow pass). Here they are merged into one mesh per
+// material and grid cell (cells keep some frustum culling). Pickable meshes (handles.pickables: buildings with
+// userData {kind:"building", id}, connectors) stay where they are, hidden, as raycast proxies: Raycaster ignores
+// `visible`, so picking, label occlusion and the game's hit tests work exactly as before.
+const MERGE_CELL = 250; // m
+const _ctr = new THREE.Vector3();
+function optimizeStatic(scene, roots, pickables) {
+  const pick = new Set(pickables);
+  const buckets = new Map();
+  for (const root of roots) {
+    if (root.isInstancedMesh || root.name === "roads") continue; // already one draw each
+    const isPick = pick.has(root);
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      if (!o.isMesh || o.isInstancedMesh || !o.visible || Array.isArray(o.material)) return;
+      if (o.matrixWorld.determinant() < 0) return; // mirrored: merging would flip its faces
+      const g = o.geometry;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      _ctr.copy(g.boundingSphere.center).applyMatrix4(o.matrixWorld);
+      const cell = Math.floor(_ctr.x / MERGE_CELL) + "," + Math.floor(_ctr.z / MERGE_CELL);
+      const key = `${o.material.uuid}|${o.castShadow}|${o.receiveShadow}|${o.renderOrder}|${cell}`;
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, (b = []));
+      b.push({ mesh: o, isPick });
+    });
+  }
+  const out = [];
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue; // nothing to gain
+    const names = Object.keys(list[0].mesh.geometry.attributes).filter((n) => list.every(({ mesh }) => mesh.geometry.attributes[n]));
+    if (!names.includes("position")) continue;
+    const indexed = list.every(({ mesh }) => mesh.geometry.index);
+    const geos = list.map(({ mesh }) => {
+      let g = mesh.geometry;
+      g = indexed ? g.clone() : g.index ? g.toNonIndexed() : g.clone();
+      for (const n of Object.keys(g.attributes)) if (!names.includes(n)) g.deleteAttribute(n);
+      for (const n of Object.keys(g.morphAttributes)) delete g.morphAttributes[n];
+      g.clearGroups();
+      g.applyMatrix4(mesh.matrixWorld);
+      return g;
+    });
+    const merged = mergeGeometries(geos);
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    const src = list[0].mesh;
+    const m = new THREE.Mesh(merged, src.material);
+    m.castShadow = src.castShadow; m.receiveShadow = src.receiveShadow; m.renderOrder = src.renderOrder;
+    m.name = "merged"; m.matrixAutoUpdate = false;
+    scene.add(m);
+    out.push(m);
+    for (const { mesh, isPick } of list) {
+      if (isPick) { mesh.visible = false; continue; } // stays as a raycast proxy
+      mesh.removeFromParent();
+    }
+  }
+  return out;
 }
 
 
@@ -446,6 +520,10 @@ function buildConnectors(scene, list, handles, { chanakyaPortico = false } = {})
   const pierMat = new THREE.MeshStandardMaterial({ color: "#efe7d8", roughness: 0.85 });
   const hutMat = new THREE.MeshStandardMaterial({ color: "#efe9dc", roughness: 0.85 });
   const gateMat = new THREE.MeshStandardMaterial({ color: "#2a2d33", metalness: 0.5, roughness: 0.5 });
+  // one material per look (not per piece), so optimizeStatic() can merge every connector's parts into a few draws
+  const matCache = new Map();
+  const std = (p) => { const k = JSON.stringify(p); let m = matCache.get(k); if (!m) matCache.set(k, (m = new THREE.MeshStandardMaterial(p))); return m; };
+  let gateLeafMat = null;
   const tag = (o, c) => { o.traverse((m) => { if (m.isMesh) m.userData = { kind: "connector", id: c.name }; }); handles.pickables.push(o); };
 
   for (const c of list) {
@@ -507,8 +585,8 @@ function buildConnectors(scene, list, handles, { chanakyaPortico = false } = {})
       const gg = new THREE.Group(); gg.position.set(p[0], 0, -p[1]); gg.rotation.y = c.ang || 0;
       const main = c.name === "DIT Main Gate";
       const half = main ? 6.5 : 4.4;
-      const brickM = new THREE.MeshStandardMaterial({ color: "#9c4733", roughness: 0.9 });
-      const capM = new THREE.MeshStandardMaterial({ color: "#f0e9dc", roughness: 0.8 });
+      const brickM = std({ color: "#9c4733", roughness: 0.9 });
+      const capM = std({ color: "#f0e9dc", roughness: 0.8 });
       for (const s of [-1, 1]) {
         const pw = main ? 1.6 : 1.1, ph = main ? 4.2 : 3.2;
         const pil = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pw), brickM); pil.position.set(s * half, ph / 2, 0); pil.castShadow = true; gg.add(pil);
@@ -518,7 +596,7 @@ function buildConnectors(scene, list, handles, { chanakyaPortico = false } = {})
       const leafW = half - 0.6;
       const leafGeo = new THREE.PlaneGeometry(leafW, 2.3);
       const uv = leafGeo.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setX(k, uv.getX(k) * leafW * 6);
-      const leafMat = new THREE.MeshStandardMaterial({ map: barTexture("#1c1d20"), alphaTest: 0.5, side: THREE.DoubleSide, metalness: 0.5, roughness: 0.4 });
+      const leafMat = gateLeafMat || (gateLeafMat = new THREE.MeshStandardMaterial({ map: barTexture("#1c1d20"), alphaTest: 0.5, side: THREE.DoubleSide, metalness: 0.5, roughness: 0.4 }));
       // leaves stand open, swung inward
       for (const s of [-1, 1]) {
         const leaf = new THREE.Mesh(leafGeo, leafMat);
@@ -528,7 +606,7 @@ function buildConnectors(scene, list, handles, { chanakyaPortico = false } = {})
       const hut = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.6, 2.4), hutMat); hut.position.set(half + 3.2, 1.3, -2.2); hut.castShadow = true; gg.add(hut);
       const roof = new THREE.Mesh(new THREE.ConeGeometry(2.3, 1.1, 4), roofMat); roof.rotation.y = Math.PI / 4; roof.position.set(half + 3.2, 3.15, -2.2); gg.add(roof);
       if (main) { // boom barrier
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(half * 1.6, 0.12, 0.12), new THREE.MeshStandardMaterial({ color: "#e23b2e" }));
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(half * 1.6, 0.12, 0.12), std({ color: "#e23b2e" }));
         arm.position.set(0, 1.0, 2.5); gg.add(arm);
       }
       g.add(gg);
@@ -539,29 +617,29 @@ function buildConnectors(scene, list, handles, { chanakyaPortico = false } = {})
       const [a, b] = c.pts;
       const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const grp = new THREE.Group(); grp.position.set((a[0] + b[0]) / 2, 0, -(a[1] + b[1]) / 2); grp.rotation.y = ang;
-      const pierM = new THREE.MeshStandardMaterial({ color: "#5a3a2f", roughness: 0.9 });
+      const pierM = std({ color: "#5a3a2f", roughness: 0.9 });
       for (const s of [-1, 1]) for (const d of [-1, 1]) {
         const pr = new THREE.Mesh(new THREE.BoxGeometry(1.2, 6, 1.2), pierM); pr.position.set(s * (len / 2 - 0.8), 3, d * 3.2); pr.castShadow = true; grp.add(pr);
       }
-      const canopy = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 1.4, 8.6), new THREE.MeshStandardMaterial({ color: "#e4d6b6", roughness: 0.7 }));
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 1.4, 8.6), std({ color: "#e4d6b6", roughness: 0.7 }));
       canopy.position.y = 6.7; canopy.castShadow = true; grp.add(canopy);
       for (let k = -8; k <= 8; k++) {
-        const slat = new THREE.Mesh(new THREE.BoxGeometry(len + 1.6, 0.12, 0.18), new THREE.MeshStandardMaterial({ color: "#2b2622" }));
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(len + 1.6, 0.12, 0.18), std({ color: "#2b2622" }));
         slat.position.set(0, 5.95, k * 0.48); grp.add(slat);
       }
       g.add(grp);
     } else if (c.type === "cafe") {
       // Café Frisco: two hexagonal gazebos with dark pyramid roofs, signboard, picnic benches (NR 0:40–0:52)
       const [p] = c.pts;
-      const postM = new THREE.MeshStandardMaterial({ color: "#d9d2c3", roughness: 0.8 });
-      const roofM = new THREE.MeshStandardMaterial({ color: "#3b3f45", roughness: 0.7, flatShading: true });
-      const woodM = new THREE.MeshStandardMaterial({ color: "#c9b28c", roughness: 0.9 });
+      const postM = std({ color: "#d9d2c3", roughness: 0.8 });
+      const roofM = std({ color: "#3b3f45", roughness: 0.7, flatShading: true });
+      const woodM = std({ color: "#c9b28c", roughness: 0.9 });
       for (const [dx, dy] of [[-4.5, 0], [4.5, 1]]) {
         const base = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.3, 0.3, 6), postM); base.position.set(p[0] + dx, 0.15, -(p[1] + dy)); base.receiveShadow = true; g.add(base);
         for (let k = 0; k < 6; k++) {
           const a = (k / 6) * Math.PI * 2;
           const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.6, 0.22), postM);
-          post.position.set(p[0] + dx + Math.cos(a) * 2.8, 1.6, -(p[1] + dy) + Math.sin(a) * 2.8); post.castShadow = true; g.add(post);
+          post.position.set(p[0] + dx + Math.cos(a) * 2.8, 1.6, -(p[1] + dy) + Math.sin(a) * 2.8); g.add(post); // thin: no shadow
         }
         const roof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.9, 6), roofM); roof.position.set(p[0] + dx, 3.85, -(p[1] + dy)); roof.castShadow = true; g.add(roof);
         const tip = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.8, 6), roofM); tip.position.set(p[0] + dx, 5.1, -(p[1] + dy)); g.add(tip);
@@ -575,14 +653,14 @@ function buildConnectors(scene, list, handles, { chanakyaPortico = false } = {})
       sign.position.set(p[0], 4.2, -(p[1] - 3.5)); g.add(sign);
       // picnic table-benches
       for (const [bx, by] of [[-1, -6], [3, -6.5], [7.5, -5.5], [-6, -5]]) {
-        const tb = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 0.9), woodM); tb.position.set(p[0] + bx, 0.78, -(p[1] + by)); tb.castShadow = true; g.add(tb);
+        const tb = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 0.9), woodM); tb.position.set(p[0] + bx, 0.78, -(p[1] + by)); g.add(tb);
         for (const s of [-1, 1]) {
           const bench = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.35), woodM); bench.position.set(p[0] + bx, 0.45, -(p[1] + by) + s * 0.75); g.add(bench);
         }
         const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.75, 0.15), woodM); leg.position.set(p[0] + bx, 0.38, -(p[1] + by)); g.add(leg);
       }
       // red sheet fence behind (NR 0:44–0:52)
-      const fence = new THREE.Mesh(new THREE.BoxGeometry(22, 2.4, 0.1), new THREE.MeshStandardMaterial({ color: "#b23a2e", roughness: 0.6, metalness: 0.2 }));
+      const fence = new THREE.Mesh(new THREE.BoxGeometry(22, 2.4, 0.1), std({ color: "#b23a2e", roughness: 0.6, metalness: 0.2 }));
       fence.position.set(p[0] + 2, 1.2, -(p[1] + 6)); fence.castShadow = true; g.add(fence);
     } else if (c.type === "amphitheatre") {
       const [p] = c.pts;
@@ -594,7 +672,7 @@ function buildConnectors(scene, list, handles, { chanakyaPortico = false } = {})
         const riser = new THREE.Mesh(new THREE.CylinderGeometry(r0 + 1.1, r0 + 1.1, 0.4, 28, 1, true, -Math.PI / 2, Math.PI), stepMat);
         riser.position.set(p[0], 0.15 + i * 0.4 - 0.2, -p[1]); g.add(riser);
       }
-      const court = new THREE.Mesh(new THREE.PlaneGeometry(11, 7), new THREE.MeshStandardMaterial({ color: "#8f9a98", roughness: 0.9 }));
+      const court = new THREE.Mesh(new THREE.PlaneGeometry(11, 7), std({ color: "#8f9a98", roughness: 0.9 }));
       court.rotation.x = -Math.PI / 2; court.position.set(p[0], 0.12, -p[1] + 3); g.add(court);
     }
     tag(g, c);
@@ -691,9 +769,8 @@ function buildWalls(scene, pts, roads = [], gates = []) {
 
 
 /** Basketball court lines + hoops on a 4-corner court outline. */
-function courtMarkings(scene, P) {
-  const lineMat = new THREE.MeshBasicMaterial({ color: "#f4f1ea" });
-  const keyMat = new THREE.MeshStandardMaterial({ color: "#c8553d", roughness: 0.9 });
+function courtMarkings(scene, P, mats) {
+  const lineMat = mats.line, keyMat = mats.key, hoopM = mats.hoop, rimM = mats.rim;
   const e01 = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]), e12 = Math.hypot(P[2][0] - P[1][0], P[2][1] - P[1][1]);
   // long axis u, short axis v
   const [A, B, C] = e01 >= e12 ? [P[0], P[1], P[2]] : [P[1], P[2], P[3]];
@@ -707,8 +784,6 @@ function courtMarkings(scene, P) {
   seg(at(0, -W / 2), at(0, W / 2));                                  // centre line
   const ring = new THREE.Mesh(new THREE.RingGeometry(1.7, 1.84, 32), lineMat);
   ring.rotation.x = -Math.PI / 2; const c0 = at(0, 0); ring.position.set(c0[0], 0.13, -c0[1]); g.add(ring);
-  const hoopM = new THREE.MeshStandardMaterial({ color: "#e7e9ec", metalness: 0.5, roughness: 0.4 });
-  const rimM = new THREE.MeshStandardMaterial({ color: "#e0582f" });
   for (const s of [-1, 1]) {
     const key = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 4.6), keyMat);    // painted key
     key.rotation.x = -Math.PI / 2; key.rotation.z = ang;
@@ -716,8 +791,9 @@ function courtMarkings(scene, P) {
     // (three-point arcs omitted: the courts here are compact)
     // hoop: pole, backboard, rim
     const hp = at(s * (L / 2 + 0.6), 0), bb = at(s * (L / 2 - 1.2), 0);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 3.4, 8), hoopM); pole.position.set(hp[0], 1.7, -hp[1]); pole.castShadow = true; g.add(pole);
-    const board = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, 1.8), hoopM); board.position.set(bb[0], 3.3, -bb[1]); board.rotation.y = ang; board.castShadow = true; g.add(board);
+    // (small details: no shadow casting, the pole and board are thinner than a shadow texel from the map view)
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 3.4, 8), hoopM); pole.position.set(hp[0], 1.7, -hp[1]); g.add(pole);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, 1.8), hoopM); board.position.set(bb[0], 3.3, -bb[1]); board.rotation.y = ang; g.add(board);
     const arm = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.08), hoopM); const am = at(s * (L / 2 - 0.3), 0); arm.position.set(am[0], 3.3, -am[1]); arm.rotation.y = ang; g.add(arm);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 6, 16), rimM); const rc = at(s * (L / 2 - 1.55), 0);
     rim.rotation.x = Math.PI / 2; rim.position.set(rc[0], 3.05, -rc[1]); g.add(rim);

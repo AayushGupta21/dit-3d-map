@@ -2,7 +2,7 @@
 // chajjas, hostel corridors/balconies, porches, stair rooms with black water tanks, AC units, rain pipes.
 // Everything for one building is merged into a few vertex-coloured meshes (one draw call each).
 import * as THREE from "three";
-import { BAY, FLOOR, TILE_BAYS, TILE_FLOORS, winLayout } from "./textures.js?v=1796156823";
+import { BAY, FLOOR, TILE_BAYS, TILE_FLOORS, winLayout } from "./textures.js?v=1796158332";
 
 // ---------- polygon helpers (data space: [x east, y north]) ----------
 export function cleanPoly(pts) {

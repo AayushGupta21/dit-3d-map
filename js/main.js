@@ -1,13 +1,14 @@
 import * as THREE from "three";
-import { MapControls } from "three/addons/controls/MapControls.js";
-import { buildWorld, buildingHeight, ribbon, toV3 } from "./world.js?v=1796156823";
-import { sunPosition, sunVector, istMinutes, istDateAt, istMonth, sunTimes, fmtTime } from "./sun.js?v=1796156823";
-import { buildGraph, route } from "./routing.js?v=1796156823";
-import { openGMap } from "./gmap.js?v=1796156823";
-import { createWalk } from "./walk.js?v=1796156823";
-import { createTraffic } from "./traffic.js?v=1796156823";
+import { buildWorld, buildingHeight, ribbon, toV3 } from "./world.js?v=1796158332";
+import { sunPosition, sunVector, istMinutes, istDateAt, istMonth, sunTimes, fmtTime } from "./sun.js?v=1796158332";
+import { buildGraph, route } from "./routing.js?v=1796158332";
+import { openGMap } from "./gmap.js?v=1796158332";
+import { createWalk } from "./walk.js?v=1796158332";
+import { createMapNav, createCompass, boundsFromExtent } from "./mapnav.js?v=1796158332";
+import { createTraffic } from "./traffic.js?v=1796158332";
 
 const DATA = window.CAMPUS_DATA;
+const BOOT = { t0: performance.now() }; // load timings (ms since this module started), shown in window.__dit.boot
 const KEY = (window.DIT_CONFIG || {}).GOOGLE_MAPS_API_KEY || "";
 const LAT = 30.3987, LNG = 78.0761;
 const $ = (id) => document.getElementById(id);
@@ -36,14 +37,22 @@ const lite = store.get("lite", weakDevice);
 // ---------- renderer / scene ----------
 const canvas = $("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lite, powerPreference: "high-performance" });
-const basePR = Math.min(window.devicePixelRatio, lite ? 1 : 2);
+// Map view resolution cap: past 1.5x (1.25x on phones) the extra pixels cost far more than they show
+// (with MSAA on top). Adaptive resolution (below) can go lower while the camera moves.
+const MAP_PR = Math.min(window.devicePixelRatio, lite ? 1 : isTouch ? 1.25 : 1.5);
+const basePR = MAP_PR;
 renderer.setPixelRatio(basePR);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = !lite;
-// soft PCF takes ~4x the shadow texture reads of plain PCF; phones can't afford that per pixel
-renderer.shadowMap.type = isTouch ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+// Plain PCF: soft PCF takes ~4x the shadow texture reads per pixel, and the map view's shadow box is now
+// tight enough (sized to the zoom) that the hard edge reads fine.
+renderer.shadowMap.type = THREE.PCFShadowMap;
+// The shadow map is only re-rendered when it changes (sun moved, shadow box re-centred / resized, a match
+// running): see updateMapShadow(). Nothing that moves in the map view casts shadows.
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 
 const scene = new THREE.Scene();
 const fogLin = new THREE.Fog("#cfe3f2", 650, 2200), fogExp = new THREE.FogExp2("#cfe3f2", 0.0012);
@@ -54,76 +63,13 @@ const HOME = { target: new THREE.Vector3(-70, 0, 60), pos: new THREE.Vector3(-17
 if (innerWidth < innerHeight) HOME.pos.sub(HOME.target).multiplyScalar(1.7).add(HOME.target); // portrait phones: start further out
 camera.position.copy(HOME.pos);
 
-const controls = new MapControls(camera, canvas);
-controls.target.copy(HOME.target);
-controls.enableDamping = true;
-controls.dampingFactor = 0.08;
-controls.screenSpacePanning = false;
-controls.minDistance = 35;
-controls.maxDistance = 1300;
-controls.maxPolarAngle = 1.32;
-controls.zoomToCursor = true;
-controls.enableZoom = false;       // we handle wheel / pinch ourselves (see "map-style gestures" below)
-controls.update();
-
-// ---------- map-style gestures: pinch / wheel zoom at the cursor, two-finger swipe pans ----------
-const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const _ray = new THREE.Raycaster(), _ndc = new THREE.Vector2(), _hit = new THREE.Vector3();
-function groundAt(clientX, clientY) {
-  const r = canvas.getBoundingClientRect();
-  _ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
-  _ray.setFromCamera(_ndc, camera);
-  return _ray.ray.intersectPlane(groundPlane, _hit) ? _hit.clone() : controls.target.clone();
-}
-/** Zoom by `factor` (<1 = in) keeping the ground point under the cursor fixed. */
-function smoothZoom(factor, clientX, clientY) {
-  if (walkActive()) return;
-  flight = null;
-  const dist = camera.position.distanceTo(controls.target);
-  const nd = clamp(dist * factor, controls.minDistance, controls.maxDistance);
-  const s = nd / dist;
-  if (Math.abs(s - 1) < 1e-4) return;
-  const P = clientX == null ? controls.target.clone() : groundAt(clientX, clientY);
-  controls.target.sub(P).multiplyScalar(s).add(P);
-  camera.position.sub(P).multiplyScalar(s).add(P);
-  controls.target.y = 0;
-  controls.update(); markDirty(); hideHint();
-}
-/** Move the map by a screen-space delta (pixels), like dragging it. */
-function panBy(dx, dy) {
-  if (walkActive()) return;
-  flight = null;
-  const dist = camera.position.distanceTo(controls.target);
-  const k = (2 * dist * Math.tan((camera.fov * Math.PI) / 360)) / canvas.clientHeight;
-  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0); right.y = 0; right.normalize();
-  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
-  const move = right.multiplyScalar(-dx * k).add(fwd.multiplyScalar(dy * k * 1.4));
-  controls.target.add(move); camera.position.add(move);
-  controls.update(); markDirty(); hideHint();
-}
-function walkActive() { return document.body.classList.contains("walking"); }
-canvas.addEventListener("wheel", (e) => {
-  e.preventDefault();
-  let dy = e.deltaY, dx = e.deltaX;
-  if (e.deltaMode === 1) { dy *= 16; dx *= 16; } else if (e.deltaMode === 2) { dy *= 400; dx *= 400; }
-  if (e.ctrlKey) {                                  // trackpad pinch (browsers send it as ctrl+wheel)
-    smoothZoom(Math.exp(dy * 0.012), e.clientX, e.clientY);
-  } else if (e.deltaMode === 0 && (Math.abs(dx) > 0 || Math.abs(dy) < 40 && !Number.isInteger(dy))) {
-    panBy(-dx, -dy);                                // trackpad two-finger swipe: move the map
-  } else {
-    smoothZoom(Math.exp(dy * 0.0022), e.clientX, e.clientY); // mouse wheel: zoom at cursor
-  }
-}, { passive: false });
-// Safari's native pinch gesture events
-let _gs = 1;
-canvas.addEventListener("gesturestart", (e) => { e.preventDefault(); _gs = 1; });
-canvas.addEventListener("gesturechange", (e) => { e.preventDefault(); smoothZoom(_gs / e.scale, e.clientX, e.clientY); _gs = e.scale; });
-canvas.addEventListener("dblclick", (e) => { if (!walkActive()) animateZoom(0.5, e.clientX, e.clientY); });
-function animateZoom(total, cx, cy) {
-  const steps = 14, f = Math.pow(total, 1 / steps); let i = 0;
-  const tick = () => { smoothZoom(f, cx, cy); if (++i < steps) requestAnimationFrame(tick); };
-  tick();
-}
+// Google Maps-style 3D navigation: drag to move (ground stays under the finger), wheel / pinch zooms to the
+// cursor, right-drag / two-finger twist rotates and tilts, double-tap zooms, flights arc smoothly (mapnav.js)
+const controls = createMapNav({ camera, dom: canvas, bounds: boundsFromExtent(DATA.extent, 120),
+  home: { target: HOME.target, position: HOME.pos }, onChange: () => markDirty(), onInteract: () => hideHint() });
+controls.maxDistance = 1600;
+// compass at the top of the zoom buttons: shows north, tap to straighten the view
+{ const cmp = createCompass(controls, { size: 42 }); cmp.title = "Reset north and tilt"; cmp.style.marginBottom = "4px"; document.querySelector(".zoombtns")?.prepend(cmp); }
 
 // ---------- lights + sky ----------
 const hemi = new THREE.HemisphereLight("#dbe9ff", "#6b7a4a", 1.0);
@@ -151,6 +97,7 @@ scene.add(sky);
 
 // ---------- world ----------
 const world = buildWorld(scene, DATA, { lite, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
+BOOT.world = Math.round(performance.now() - BOOT.t0);
 const graph = buildGraph(DATA.roads);
 const traffic = createTraffic(scene, DATA, { lite, shadows: !lite });
 traffic.visible = store.get("traffic", true);
@@ -204,14 +151,24 @@ function currentSeason() {
 
 // rain particles
 const RAIN_N = lite ? 2500 : isTouch ? 3500 : 6000;
+// The fall is animated in the vertex shader (one uniform per frame) instead of rewriting 6000 lines on the CPU.
 const rainGeo = new THREE.BufferGeometry();
-const rainPos = new Float32Array(RAIN_N * 6);
+const rainPos = new Float32Array(RAIN_N * 6), rainTop = new Float32Array(RAIN_N * 2);
 for (let i = 0; i < RAIN_N; i++) {
   const x = (Math.random() - 0.5) * 500, y = Math.random() * 260, z = (Math.random() - 0.5) * 500;
-  rainPos.set([x, y, z, x + 0.4, y + 3.2, z + 0.2], i * 6);
+  rainPos.set([x, y, z, x + 0.4, y, z + 0.2], i * 6); // both ends carry the drop's base height...
+  rainTop[i * 2 + 1] = 1;                              // ...the top end is lifted 3.2 m in the shader
 }
 rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPos, 3));
-const rain = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: "#b8c8dc", transparent: true, opacity: 0.28, fog: false }));
+rainGeo.setAttribute("aTop", new THREE.BufferAttribute(rainTop, 1));
+const rainFall = { value: 0 };
+const rainMat = new THREE.LineBasicMaterial({ color: "#b8c8dc", transparent: true, opacity: 0.28, fog: false });
+rainMat.onBeforeCompile = (sh) => {
+  sh.uniforms.uFall = rainFall;
+  sh.vertexShader = "uniform float uFall;\nattribute float aTop;\n" + sh.vertexShader.replace("#include <begin_vertex>",
+    "vec3 transformed = vec3(position.x, mod(position.y - uFall, 260.0) + aTop * 3.2, position.z);");
+};
+const rain = new THREE.LineSegments(rainGeo, rainMat);
 rain.visible = false;
 rain.frustumCulled = false;
 scene.add(rain);
@@ -230,9 +187,8 @@ function applyEnvironment() {
   if (altDeg < -4) v = { x: -0.35, y: 0.8, z: 0.45 };
   else if (v.y < 0.06) v = { x: v.x, y: 0.06, z: v.z };
   sunDir.set(v.x, v.y, v.z).normalize();
-  const tgt = controls.target;
-  sun.position.set(tgt.x + v.x * 700, v.y * 700, tgt.z + v.z * 700);
-  sun.target.position.copy(tgt);
+  // the frame loop re-aims the sun and re-renders the shadow map; skip it for the live clock's tiny steps
+  if (sunDir.dot(mapShadow.sun) < Math.cos(0.004)) mapShadow.force = true;
   sun.color.copy(k.sunC);
   sun.intensity = k.sunI * (1 - overcast * 0.75);
   hemi.intensity = k.hemiI * (1 + overcast * 0.35);
@@ -259,6 +215,7 @@ function applyEnvironment() {
   for (const m of world.facadeMats) m.emissiveIntensity = n * 1.25;
   world.lamps.bulbMat.emissiveIntensity = n * 3;
   world.lamps.poolMat.opacity = n * 0.75;
+  if (world.lamps.pools) world.lamps.pools.visible = n > 0.005;
 
   // season
   const s = SEASONS[currentSeason()];
@@ -321,17 +278,31 @@ const ordered = [...items].sort((a, b) => b.area - a.area);
 const v = new THREE.Vector3();
 const occRay = new THREE.Raycaster();
 const _to = new THREE.Vector3();
+// Label layout (visibility, category filter, overlap, occlusion) runs at ~12 Hz while the camera moves and once
+// when it stops; in between, trackLabels() only re-projects the labels already on screen. DOM writes happen
+// only when a value actually changes.
+let occBudget = 0;
 function occluded(it, now) {
-  // At eye level, hide labels whose building is behind another one. Each check raycasts every
-  // building, so the answer is cached per label for a few frames (labels still track every frame).
-  if (now - (it.occT || 0) < 160) return it.occ;
-  it.occT = now + Math.random() * 40; // stagger so the checks don't all land on one frame
+  // At eye level, hide labels whose building is behind another one. A check raycasts every building, so only a
+  // few labels are re-checked per layout pass (round robin by age); the rest reuse their last answer.
+  const fresh = it.occT !== undefined && now - it.occT < 250;
+  if (fresh || occBudget <= 0) return it.occT === undefined ? true : it.occ; // never checked: hidden until it is
+  occBudget--;
+  it.occT = now;
   const to = _to.copy(it.anchor).sub(camera.position);
   const d = to.length();
   occRay.set(camera.position, to.normalize());
   occRay.far = d - 2;
   const hit = occRay.intersectObjects(world.pickables, true)[0];
   return (it.occ = !!hit && hit.object.userData.id !== it.id);
+}
+const shownLabels = [];
+function showLabel(it, on) { if (it.on !== on) { it.on = on; it.el.style.display = on ? "flex" : "none"; } }
+function placeLabel(it, x, y) {
+  x = Math.round(x * 10) / 10; y = Math.round(y * 10) / 10;
+  if (x === it.lx && y === it.ly) return;
+  it.lx = x; it.ly = y;
+  it.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%) translate(0, -6px)`;
 }
 function updateLabels() {
   const W = innerWidth, H = innerHeight;
@@ -340,23 +311,37 @@ function updateLabels() {
   const camDist = camera.position.distanceTo(controls.target);
   const list = selected ? [selected, ...ordered.filter((x) => x !== selected)] : ordered;
   const now = performance.now();
+  occBudget = 6;
+  shownLabels.length = 0;
   for (const it of list) {
     const el = it.el;
     const near = walk.active ? camera.position.distanceTo(it.anchor) < 260 : (camDist < 950 || it.area > 2500);
     const show = labelsOn && (activeCat === "all" || it.cat === activeCat || it === selected) && (near || it === selected);
-    if (!show) { el.style.display = "none"; continue; }
-    if (walk.active && occluded(it, now)) { el.style.display = "none"; continue; }
+    if (!show) { showLabel(it, false); continue; }
     v.copy(it.anchor).project(camera);
-    if (v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) { el.style.display = "none"; continue; }
+    if (v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) { showLabel(it, false); continue; }
+    if (walk.active && occluded(it, now)) { showLabel(it, false); continue; }
     const x = (v.x * 0.5 + 0.5) * W, y = (-v.y * 0.5 + 0.5) * H;
     const w = it.name.length * 7.4 + 34, h = 28;
-    const box = [x - w / 2, y - h - 6, x + w / 2, y];
-    if (it !== selected && placed.some((p) => box[0] < p[2] && box[2] > p[0] && box[1] < p[3] && box[3] > p[1])) { el.style.display = "none"; continue; }
-    placed.push(box);
-    el.style.display = "flex";
-    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%) translate(0, -6px)`;
-    el.classList.toggle("dark", dark);
-    el.classList.toggle("sel", it === selected);
+    const x0 = x - w / 2, y0 = y - h - 6, x1 = x + w / 2, y1 = y;
+    if (it !== selected && placed.some((p) => x0 < p[2] && x1 > p[0] && y0 < p[3] && y1 > p[1])) { showLabel(it, false); continue; }
+    placed.push([x0, y0, x1, y1]);
+    shownLabels.push(it);
+    showLabel(it, true);
+    placeLabel(it, x, y);
+    if (it.dark !== dark) { it.dark = dark; el.classList.toggle("dark", dark); }
+    const sel = it === selected;
+    if (it.sel !== sel) { it.sel = sel; el.classList.toggle("sel", sel); }
+  }
+}
+/** Between layout passes: keep the visible labels glued to their anchors (projection + transform only). */
+function trackLabels() {
+  const W = innerWidth, H = innerHeight;
+  for (const it of shownLabels) {
+    if (!it.on) continue;
+    v.copy(it.anchor).project(camera);
+    if (v.z > 1) { showLabel(it, false); continue; }
+    placeLabel(it, (v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H);
   }
 }
 
@@ -415,7 +400,7 @@ function select(it) {
   $("infoGmaps").href = `https://www.google.com/maps/search/?api=1&query=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}`;
   $("info").hidden = false;
   setHighlight(it);
-  if (!walk.active) flyTo(it.c, it.kind === "building" ? 150 + Math.sqrt(it.area) * 1.2 : 170);
+  if (!walk.active) { if (it.kind === "building" && it.ref && it.ref.pts) controls.focusBuilding({ pts: it.ref.pts, height: buildingHeight(it.ref) }); else flyTo(it.c, 170); markDirty(); }
   markDirty();
 }
 function setHighlight(it) {
@@ -480,29 +465,16 @@ function showRoute() {
 }
 
 // ---------- camera flights ----------
-let flight = null;
-function flyTo(c, dist = 200) {
-  const target = toV3(c, 0);
-  const dir = camera.position.clone().sub(controls.target);
-  const polar = clamp(Math.acos(dir.y / dir.length()), 0.5, 1.0);
-  const az = Math.atan2(dir.x, dir.z);
-  const pos = new THREE.Vector3(Math.sin(polar) * Math.sin(az), Math.cos(polar), Math.sin(polar) * Math.cos(az)).multiplyScalar(dist).add(target);
-  flight = { t0: performance.now(), dur: 1300, fromT: controls.target.clone(), toT: target, fromP: camera.position.clone(), toP: pos };
-  markDirty();
-}
-function home() {
-  flight = { t0: performance.now(), dur: 1300, fromT: controls.target.clone(), toT: HOME.target.clone(), fromP: camera.position.clone(), toP: HOME.pos.clone() };
-  markDirty();
-}
+function flyTo(c, dist = 200) { controls.flyTo({ target: toV3(c, 0), distance: dist, tilt: clamp(controls.tilt, 0.5, 1.0) }); markDirty(); }
+function home() { controls.home(); markDirty(); }
 
 // ---------- picking ----------
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
-let downAt = null;
-canvas.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; hideHint(); flight = null; });
 canvas.addEventListener("pointerup", (e) => {
   if (game.active) return;
-  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6) return;
-  mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  if (!walk.active && !controls.wasClick(e)) return; // a drag, pinch or double-tap, not a click
+  const cr = canvas.getBoundingClientRect();
+  mouse.set(((e.clientX - cr.left) / cr.width) * 2 - 1, -((e.clientY - cr.top) / cr.height) * 2 + 1);
   ray.setFromCamera(mouse, camera);
   const hit = ray.intersectObjects(world.pickables, true)[0];
   if (hit) { const it = byId.get(hit.object.userData.id); if (it) select(it); }
@@ -511,27 +483,27 @@ canvas.addEventListener("pointerup", (e) => {
 
 // ---------- toolbar buttons ----------
 $("btnReset").onclick = () => { home(); };
-$("btnZoomIn").onclick = () => animateZoom(0.6);
-$("btnZoomOut").onclick = () => animateZoom(1 / 0.6);
+$("btnZoomIn").onclick = () => controls.zoomBy(0.6);
+$("btnZoomOut").onclick = () => controls.zoomBy(1 / 0.6);
 $("btnLabels").onclick = () => { labelsOn = !labelsOn; $("btnLabels").classList.toggle("on", labelsOn); markDirty(); };
 let locked = false;
 $("btnLock").onclick = () => {
   locked = !locked;
-  controls.enableRotate = !locked;
+  controls.setLocked(locked);
   $("btnLock").classList.toggle("on", locked);
   $("btnLock").textContent = locked ? "Unlock angle" : "Lock angle";
 };
 $("btnPhoto").onclick = () => { location.href = "photo3d.html"; };
 $("btn2D").onclick = async () => {
   try {
-    $("gmapWrap").hidden = false;
+    $("gmapWrap").hidden = false; controls.enabled = false; // arrow keys shouldn't move the hidden 3D view
     await openGMap($("gmap"), DATA, KEY, selected ? selected.c : null);
   } catch (err) {
-    $("gmapWrap").hidden = true;
+    $("gmapWrap").hidden = true; controls.enabled = !walk.active;
     toast(err.message);
   }
 };
-$("gmapBack").onclick = () => { $("gmapWrap").hidden = true; };
+$("gmapBack").onclick = () => { $("gmapWrap").hidden = true; controls.enabled = !walk.active; };
 let meMarker = null;
 $("btnLocate").onclick = () => {
   if (!navigator.geolocation) return toast("Location isn't available in this browser.");
@@ -555,6 +527,7 @@ $("about").addEventListener("click", (e) => { if (e.target.id === "about") $("ab
 $("attrib").textContent = DATA.attribution;
 
 function hideHint() { const h = $("hint"); if (h.style.opacity !== "0") { h.style.opacity = "0"; setTimeout(() => (h.hidden = true), 700); } }
+if (matchMedia("(pointer: coarse)").matches) $("hint").textContent = "Drag to move · pinch to zoom · twist to rotate · two fingers up/down to tilt · double-tap to zoom in";
 setTimeout(hideHint, 9000);
 let toastT;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3500); }
@@ -563,7 +536,7 @@ function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 // ---------- walk mode ----------
 function yawToward(dx, dy) { return Math.atan2(-dx, dy); } // data-space direction -> yaw
 function enterWalk(start, yaw) {
-  flight = null;
+  controls.stop();
   controls.enabled = false;
   $("timePanel").hidden = true; $("results").hidden = true; $("info").hidden = true;
   document.body.classList.add("walking");
@@ -614,7 +587,7 @@ let gameLoading = null;
 function loadGame() {
   if (!gameLoading) {
     $("btnPlay").textContent = "Loading…";
-    gameLoading = import("./game/index.js?v=1796156823").then((m) => {
+    gameLoading = import("./game/index.js?v=1796158332").then((m) => {
       game = m.createGame({ scene, camera, canvas, walk, world, data: DATA, enterWalk, exitWalk, toast, isTouch, lite });
       return game;
     }).catch((err) => { gameLoading = null; toast("Couldn't load the game. Check your connection."); throw err; })
@@ -631,23 +604,26 @@ $("btnPlay").onclick = () => loadGame().then((g) => g.open()).catch(() => {});
 // ---------- render loop (renders only when something changes) ----------
 let dirty = 2, labelsDirty = true;
 function markDirty() { dirty = Math.max(dirty, 2); labelsDirty = true; }
-controls.addEventListener("change", markDirty);
+// any camera change (controls, wheel / pinch / pan handlers, flights) counts as movement for this frame
+let camChanged = false;
+controls.addEventListener("change", () => { camChanged = true; markDirty(); }); // also fired by mapnav flights
 addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight); markDirty();
 });
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
-// ---------- in-game performance: resolution cap, adaptive resolution, tight shadows ----------
-// The map view renders only on change, but a match renders every frame, so it gets its own budget.
+// ---------- performance: resolution cap, adaptive resolution, shadows ----------
+// The map view renders only on change; a match renders every frame, so it gets its own shadow setup.
 const GAME_PR = Math.min(window.devicePixelRatio, lite ? 1 : isTouch ? 1.25 : 1.5);
 const MIN_PR = Math.min(GAME_PR, 0.75), PR_STEP = 0.125;
 const SHADOW_SIZE = isTouch ? 1024 : 2048, SHADOW_R = isTouch ? 70 : 120; // half-width (m) of the in-game shadow box
-const perf = { inGame: false, pr: basePR, ema: 1 / 60, low: 0, high: 0, settle: 0, fpsAtDrop: 0, noDrop: false };
+const MAP_SHADOW_SIZE = 2048;
+const perf = { inGame: false, pr: basePR, ema: 1 / 60, low: 0, high: 0, settle: 0, fpsAtDrop: 0, noDrop: false, movePR: MAP_PR };
 function setPR(pr) {
   perf.pr = pr;
   if (Math.abs(pr - renderer.getPixelRatio()) > 0.001) renderer.setPixelRatio(pr); // resizes the drawing buffer
 }
+function resetAdaptive(settle) { Object.assign(perf, { ema: 1 / 60, low: 0, high: 0, settle, fpsAtDrop: 0, noDrop: false }); }
 function setShadowBox(r, size) {
   sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix();
   if (sun.shadow.mapSize.x !== size) {
@@ -667,23 +643,47 @@ function centerShadow(c, r = 0, size = 0) {
   sun.target.position.copy(_sc);
   sun.position.copy(_sc).addScaledVector(sunDir, 700);
 }
+// Map view shadows: the box follows the view (shifted a little towards where the camera looks) and its size
+// follows the zoom in 1.25x steps, so close-ups get sharp shadows. The shadow map is re-rendered only when the
+// box moves more than a few metres, changes size, or the sun moves (applyEnvironment sets force).
+const mapShadow = { c: new THREE.Vector3(1e9, 0, 0), r: 0, force: true, sun: new THREE.Vector3() };
+const _want = new THREE.Vector3();
+function updateMapShadow() {
+  let r;
+  camera.getWorldDirection(_fwd); _fwd.y = 0;
+  if (_fwd.lengthSq() > 1e-6) _fwd.normalize();
+  if (walk.active) r = 200;
+  else {
+    const want = camera.position.distanceTo(controls.target) * 0.95;
+    r = Math.min(420, 110 * Math.pow(1.25, Math.max(0, Math.ceil(Math.log(want / 110) / Math.log(1.25)))));
+  }
+  _want.copy(controls.target).addScaledVector(_fwd, r * 0.3); _want.y = 0;
+  const dx = _want.x - mapShadow.c.x, dz = _want.z - mapShadow.c.z, lim = Math.min(25, r * 0.15);
+  if (!mapShadow.force && r === mapShadow.r && dx * dx + dz * dz < lim * lim) return false;
+  mapShadow.force = false; mapShadow.r = r; mapShadow.c.copy(_want); mapShadow.sun.copy(sunDir);
+  setShadowBox(r, MAP_SHADOW_SIZE);
+  centerShadow(_want, r, MAP_SHADOW_SIZE);
+  renderer.shadowMap.needsUpdate = true;
+  return true;
+}
 function enterGamePerf() {
-  Object.assign(perf, { inGame: true, ema: 1 / 60, low: 0, high: 0, settle: 1.5, fpsAtDrop: 0, noDrop: false });
+  perf.inGame = true; resetAdaptive(1.5);
   setPR(GAME_PR);
+  renderer.shadowMap.autoUpdate = true; // players and bots move: a match re-renders the shadow map every frame
   setShadowBox(SHADOW_R, SHADOW_SIZE);
   // Compile every shader the match can use now (hidden effect pools, all four view-model guns, the
   // muzzle-flash light) so the first shot / weapon swap doesn't stall on a shader compile.
   try { renderer.compile(scene, camera); } catch (err) { console.warn("shader prewarm failed", err); }
 }
 function exitGamePerf() {
-  perf.inGame = false;
-  setPR(basePR);
-  setShadowBox(420, 2048);
-  centerShadow(controls.target);
+  perf.inGame = false; resetAdaptive(0.5); perf.movePR = MAP_PR;
+  setPR(MAP_PR);
+  renderer.shadowMap.autoUpdate = false;
+  mapShadow.force = true; // back to the map's shadow box (and drop anything the match left in the old map)
   markDirty();
 }
 /** Adaptive resolution: drop the pixel ratio when the frame rate sags, raise it again when there's headroom. */
-function adaptResolution(ms) {
+function adaptResolution(ms, cap = GAME_PR) {
   if (ms > 250 || document.hidden) return; // tab switch or one-off stall: not representative
   const s = ms / 1000;
   perf.ema += (s - perf.ema) * 0.08;
@@ -695,21 +695,32 @@ function adaptResolution(ms) {
   if (perf.low > 2 && !perf.noDrop && perf.pr > MIN_PR + 0.001) {
     if (perf.fpsAtDrop && fps < perf.fpsAtDrop * 1.06) {
       // the last drop bought nothing (CPU-bound, or the browser caps us at 30): undo it and stop
-      perf.noDrop = true; setPR(Math.min(GAME_PR, perf.pr + PR_STEP));
+      perf.noDrop = true; setPR(Math.min(cap, perf.pr + PR_STEP));
     } else {
       perf.fpsAtDrop = fps; setPR(Math.max(MIN_PR, perf.pr - PR_STEP));
     }
     perf.low = 0; perf.settle = 1.2;
-  } else if (perf.high > 4 && perf.pr < GAME_PR - 0.001) {
-    setPR(Math.min(GAME_PR, perf.pr + PR_STEP));
+  } else if (perf.high > 4 && perf.pr < cap - 0.001) {
+    setPR(Math.min(cap, perf.pr + PR_STEP));
     perf.high = 0; perf.settle = 1.2; perf.fpsAtDrop = 0;
   }
 }
 
-let last = performance.now(), trafficAcc = 0;
+// traffic only steps while some of the campus is in view
+const EXT = DATA.extent;
+const trafficBox = new THREE.Box3(new THREE.Vector3(EXT.minX, 0, -EXT.maxY), new THREE.Vector3(EXT.maxX, 6, -EXT.minY));
+const _frustum = new THREE.Frustum(), _pv = new THREE.Matrix4();
+function campusOnScreen() {
+  camera.updateMatrixWorld();
+  _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  return _frustum.setFromProjectionMatrix(_pv).intersectsBox(trafficBox);
+}
+
+let last = performance.now(), trafficAcc = 0, rainAcc = 0, renderedPrev = false, stillSince = 0, labelT = 0, labelsPending = false;
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = Math.max(0, now - last); last = now;
+  if (document.hidden) { renderedPrev = false; return; } // (browsers stop rAF in background tabs; belt and braces)
   const dt = Math.min(0.05, raw / 1000);
   const inGame = game.active;
   if (inGame !== perf.inGame) inGame ? enterGamePerf() : exitGamePerf();
@@ -720,25 +731,27 @@ function frame(now) {
     if (game.active) { game.update(dt); dirty = Math.max(dirty, 1); }
     if (moved) controls.target.set(walk.pos[0], 0, -walk.pos[1]);
   } else {
-    if (flight) {
-      const t = clamp((now - flight.t0) / flight.dur, 0, 1), k = ease(t);
-      controls.target.lerpVectors(flight.fromT, flight.toT, k);
-      camera.position.lerpVectors(flight.fromP, flight.toP, k);
-      if (t >= 1) flight = null;
-      markDirty();
+    moved = controls.update(dt) || moved;
+  }
+  if (camChanged) { moved = true; camChanged = false; }
+  if (!inGame) {
+    // map view: adaptive resolution while the camera moves (frame times only mean something then), and the
+    // full-resolution frame once it has been still for a moment
+    if (moved) {
+      if (Math.abs(perf.pr - perf.movePR) > 0.001) setPR(perf.movePR);
+      if (renderedPrev) adaptResolution(raw, MAP_PR);
+      perf.movePR = perf.pr;
+      stillSince = now;
+    } else if (perf.pr < MAP_PR - 0.001 && now - stillSince > 350) {
+      setPR(MAP_PR);
+      dirty = Math.max(dirty, 1);
     }
-    moved = controls.update();
   }
   if (rain.visible) {
     rain.position.set(controls.target.x, 0, controls.target.z);
-    const a = rainGeo.attributes.position.array;
-    for (let i = 0; i < RAIN_N; i++) {
-      const j = i * 6; let y = a[j + 1] - 160 * dt;
-      if (y < 0) y += 260;
-      a[j + 1] = y; a[j + 4] = y + 3.2;
-    }
-    rainGeo.attributes.position.needsUpdate = true;
-    markDirty();
+    rainFall.value = (rainFall.value + 160 * dt) % 260;
+    rainAcc += dt;
+    if (rainAcc >= 1 / 30) { rainAcc = 0; dirty = Math.max(dirty, 1); } // standing still: rain at 30 fps is plenty
   }
   if (inGame) {
     // first person: a small shadow box just ahead of the player (sharper, and far less to draw into it)
@@ -746,34 +759,67 @@ function frame(now) {
     if (_fwd.lengthSq() > 1e-6) _fwd.normalize();
     _fwd.multiplyScalar(SHADOW_R * 0.45).add(camera.position); _fwd.y = 0;
     centerShadow(_fwd, SHADOW_R, SHADOW_SIZE);
-  } else if (moved) {
-    centerShadow(controls.target); // keep the shadow camera centred on what we're looking at
+  } else if (updateMapShadow()) {
+    dirty = Math.max(dirty, 1);
   }
-  // cars and people: step at ~30 fps (smooth enough, half the battery of 60); 20 fps on phones mid-match
-  if (traffic.visible && !document.hidden) {
-    trafficAcc += dt;
-    if (trafficAcc >= (inGame && isTouch ? 1 / 20 : 1 / 31)) {
+  // cars and people: ~30 steps/s up close, 15 from far away (a step only moves them a pixel or two there),
+  // 20 on phones mid-match; only while the campus is on screen. When nothing else changes, these steps are the
+  // only renders, so an idle map draws at the traffic rate rather than 60 fps.
+  if (traffic.visible && (inGame || campusOnScreen())) {
+    trafficAcc += Math.min(raw / 1000, 0.25);
+    const step = inGame ? (isTouch ? 1 / 20 : 1 / 31) : walk.active || camera.position.distanceTo(controls.target) < 350 ? 1 / 31 : 1 / 15;
+    if (trafficAcc >= step) {
       traffic.update(Math.min(trafficAcc, 0.1), now / 1000, env.nightF || 0);
       trafficAcc = 0;
       dirty = Math.max(dirty, 1);
     }
   }
   sky.position.copy(camera.position);
+  let rendered = false;
   if (dirty > 0 || moved) {
+    const r0 = BOOT.firstFrame ? 0 : performance.now();
     renderer.render(scene, camera);
-    // labels are hidden during a match (and in walk mode updateLabels raycasts), so skip them there
-    if ((labelsDirty || moved) && !inGame) { updateLabels(); labelsDirty = dirty > 1; }
-    dirty--;
+    rendered = true;
+    if (!BOOT.firstFrame) { BOOT.firstFrame = Math.round(performance.now() - BOOT.t0); BOOT.firstRender = Math.round(performance.now() - r0); }
+    // labels are hidden during a match
+    if (!inGame) {
+      if (moved) {
+        if (now - labelT > 80) { updateLabels(); labelT = now; } else trackLabels();
+        labelsPending = true;
+      } else if (labelsDirty || labelsPending) { updateLabels(); labelT = now; labelsPending = false; }
+      labelsDirty = false;
+    }
+    dirty = Math.max(0, dirty - 1);
   }
+  renderedPrev = rendered;
 }
 
 applyEnvironment();
-requestAnimationFrame(frame);
-requestAnimationFrame(() => { const l = $("loading"); l.style.opacity = "0"; setTimeout(() => l.remove(), 600); });
+// First frame: compile the ~25 shader programs in parallel (off the main thread where the browser supports it)
+// while the loading screen is still up, instead of one long blocking compile inside the first render.
+function start() {
+  if (start.done) return; start.done = true;
+  BOOT.compiled = Math.round(performance.now() - BOOT.t0);
+  requestAnimationFrame(frame);
+  requestAnimationFrame(() => { const l = $("loading"); l.style.opacity = "0"; setTimeout(() => l.remove(), 600); });
+}
+if (renderer.compileAsync && renderer.extensions.has("KHR_parallel_shader_compile")) {
+  try { renderer.compileAsync(scene, camera).then(start, start); } catch { start(); }
+  setTimeout(start, 4000); // never leave the loading screen up because of a stuck compile
+} else start();
+// Weather swaps the fog type (linear <-> exp2), which needs a different shader for every material. Build those
+// variants in the background now (parallel compile only), so the first rain / fog doesn't stall on ~25 compiles.
+setTimeout(() => {
+  if (!renderer.compileAsync || !renderer.extensions.has("KHR_parallel_shader_compile")) return;
+  const fog = scene.fog, rv = rain.visible;
+  scene.fog = fog === fogLin ? fogExp : fogLin; rain.visible = true;
+  try { renderer.compileAsync(scene, camera).catch(() => {}); } catch { /* best effort */ }
+  scene.fog = fog; rain.visible = rv;
+}, 2500);
 
 // deep link: ?place=VED
 const q = new URLSearchParams(location.search).get("place");
 if (q && byId.get(q)) setTimeout(() => select(byId.get(q)), 400);
 
 // debugging aid: open with ?debug to poke at the scene from the console
-if (new URLSearchParams(location.search).has("debug")) window.__dit = { get game() { return game; }, traffic, THREE, scene, camera, controls, walk, world, renderer, perf };
+if (new URLSearchParams(location.search).has("debug")) window.__dit = { get game() { return game; }, traffic, THREE, scene, camera, controls, walk, world, renderer, perf, boot: BOOT };

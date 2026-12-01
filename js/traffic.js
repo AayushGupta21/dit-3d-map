@@ -116,6 +116,19 @@ function buildNet(roads, useRoad, keep) {
   return nodes;
 }
 
+/** Soft dark ellipse (alpha in the green channel, for alphaMap) used as a cheap contact shadow under agents. */
+function blobTexture() {
+  const cv = document.createElement("canvas"); cv.width = cv.height = 64;
+  const x = cv.getContext("2d");
+  x.fillStyle = "#000"; x.fillRect(0, 0, 64, 64);
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "#fff"); g.addColorStop(0.55, "#bbb"); g.addColorStop(1, "#000");
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(cv);
+}
+
+// Cars and people move every step, so they don't cast real shadows: that would force the whole shadow map
+// to be re-rendered ~30 times a second. `shadows` gives them a blob decal on the ground instead (one draw).
 export function createTraffic(scene, data, { lite = false, shadows = true } = {}) {
   const R = rand(20241125);
   const ext = data.extent, M = 15;
@@ -175,7 +188,7 @@ export function createTraffic(scene, data, { lite = false, shadows = true } = {}
   }
 
   const carsMesh = new THREE.InstancedMesh(carGeo, carMat, parked.length + moving.length);
-  carsMesh.castShadow = shadows; carsMesh.receiveShadow = false;
+  carsMesh.castShadow = false; carsMesh.receiveShadow = false;
   const lights = new THREE.InstancedMesh(carLightsGeometry(), lightMat, Math.max(1, moving.length));
   lights.count = moving.length;
   const dummy = new THREE.Object3D();
@@ -236,7 +249,26 @@ export function createTraffic(scene, data, { lite = false, shadows = true } = {}
   const legs = new THREE.InstancedMesh(legGeometry(), pplMat, Math.max(1, nPeople * 2));
   const torsos = new THREE.InstancedMesh(torsoGeometry(), pplMat, Math.max(1, nPeople));
   const heads = new THREE.InstancedMesh(headGeometry(), pplMat, Math.max(1, nPeople));
-  for (const m of [legs, torsos, heads]) { m.castShadow = shadows; m.frustumCulled = false; group.add(m); }
+  for (const m of [legs, torsos, heads]) { m.castShadow = false; m.frustumCulled = false; group.add(m); }
+
+  // ---------- blob shadows: cars first (parked, then moving), then people ----------
+  let blobs = null;
+  const nCarsAll = parked.length + moving.length;
+  if (shadows) {
+    const bg = new THREE.PlaneGeometry(1, 1); bg.rotateX(-Math.PI / 2);
+    const blobMat = new THREE.MeshBasicMaterial({ color: "#000000", alphaMap: blobTexture(), transparent: true, opacity: 0.42, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+    blobs = new THREE.InstancedMesh(bg, blobMat, Math.max(1, nCarsAll + nPeople));
+    blobs.frustumCulled = false; blobs.renderOrder = 5;
+    group.add(blobs);
+  }
+  const BLOB_Y = 0.19;
+  function setBlob(i, x, y, yaw, sx, sz) {
+    dummy.position.set(x, BLOB_Y, -y); dummy.rotation.set(0, yaw, 0); dummy.scale.set(sx, 1, sz); dummy.updateMatrix();
+    blobs.setMatrixAt(i, dummy.matrix);
+    dummy.scale.set(1, 1, 1);
+  }
+  if (blobs) parked.forEach((c, i) => setBlob(i, c.x, c.y, c.yaw, 4.9, 2.4));
   for (let i = 0; i < nPeople; i++) {
     torsos.setColorAt(i, col.set(SHIRTS[Math.floor(R() * SHIRTS.length)]));
     const pc = col.set(PANTS[Math.floor(R() * PANTS.length)]).clone();
@@ -303,6 +335,7 @@ export function createTraffic(scene, data, { lite = false, shadows = true } = {}
       dummy.position.set(c.x, 0.14, -c.y); dummy.rotation.set(0, c.yaw, 0); dummy.updateMatrix();
       carsMesh.setMatrixAt(parked.length + k, dummy.matrix);
       lights.setMatrixAt(k, dummy.matrix);
+      if (blobs) setBlob(parked.length + k, c.x, c.y, c.yaw, 4.9, 2.4);
     }
     carsMesh.instanceMatrix.needsUpdate = true;
     lights.instanceMatrix.needsUpdate = true;
@@ -335,11 +368,16 @@ export function createTraffic(scene, data, { lite = false, shadows = true } = {}
       setPerson(walkers.length + k, p.x, p.y, p.yaw + Math.sin(time * 0.4 + p.phase) * 0.25, 0, 0);
     }
     legs.instanceMatrix.needsUpdate = torsos.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = true;
+    if (blobs) {
+      blobs.instanceMatrix.needsUpdate = true;
+      blobs.material.opacity = 0.42 * (1 - 0.65 * night); // the moonlight shadow is faint
+    }
   }
   // hoisted out of update() so stepping the crowd allocates nothing
   function setPerson(i, x, y, yaw, swing, bob) {
     dummy.position.set(x, 0.1 + bob, -y); dummy.rotation.set(0, yaw, 0); dummy.updateMatrix();
     torsos.setMatrixAt(i, dummy.matrix); heads.setMatrixAt(i, dummy.matrix);
+    if (blobs) setBlob(nCarsAll + i, x, y, yaw, 0.95, 0.85);
     const ca = Math.cos(yaw), sa = Math.sin(yaw);
     for (let sgn = 1; sgn >= -1; sgn -= 2) {
       // hip is 0.1 m to the side of centre (local z), legs swing about local z axis

@@ -4,8 +4,8 @@
 // black slatted columns, a cream "DIT UNIVERSITY" fascia over a dark recessed entrance.
 // Draw calls: facade (walls + piers + tower + sign, one atlas material), detail (vertex coloured), flat roof.
 import * as THREE from "three";
-import { CHK, makeChanakyaFacade } from "./textures.js?v=1796156823";
-import { Builder, cleanPoly, edgeList, offsetPoly } from "./buildingdetail.js?v=1796156823";
+import { CHK, makeChanakyaFacade } from "./textures.js?v=1796158332";
+import { Builder, cleanPoly, edgeList, offsetPoly } from "./buildingdetail.js?v=1796158332";
 
 export const isChanakya = (b) => b.id === "B3" || /chanakya/i.test(b.name || "");
 
