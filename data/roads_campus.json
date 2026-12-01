@@ -192,52 +192,62 @@
     78.0745178
    ],
    [
-    30.398734,
-    78.0745983
-   ],
-   [
-    30.3988034,
-    78.0747056
+    30.3987181,
+    78.0746003
    ]
-  ]
+  ],
+  "sub": "Short walk from the loop road to the foot of the stepped ramp"
  },
  {
-  "name": "Vedanta forecourt walk",
-  "hw": "footway",
+  "name": "Vedanta forecourt lane",
+  "hw": "service",
+  "sub": "Lane in the gap between VASTU and Vedanta (Vedanta entrance steps face it); replaces OSM way 621301960, which ran through Vedanta",
+  "replaces": [
+   621301960
+  ],
   "pts": [
    [
-    30.3993817,
-    78.0763149
+    30.3995573,
+    78.0763333
    ],
    [
-    30.3992892,
-    78.076449
+    30.3994683,
+    78.0764124
    ],
    [
-    30.3991967,
-    78.0765831
+    30.3992508,
+    78.0766056
    ],
    [
-    30.3991041,
-    78.0766904
+    30.3992155,
+    78.0766312
    ]
   ]
  },
  {
   "name": "Charak walk",
   "hw": "footway",
+  "sub": "Through the VASTU-Charak gap, then along Charak's south-west face past the courtyard stairs",
   "pts": [
    [
-    30.3991041,
-    78.0763149
+    30.3992155,
+    78.0766312
    ],
    [
-    30.3989885,
-    78.076449
+    30.3991802,
+    78.0765833
    ],
    [
-    30.3988959,
-    78.0765563
+    30.3990645,
+    78.0763604
+   ],
+   [
+    30.3989767,
+    78.076427
+   ],
+   [
+    30.3988845,
+    78.0765343
    ]
   ]
  },

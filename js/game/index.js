@@ -993,7 +993,7 @@ export function createGame(ctx) {
   canvas.addEventListener("mousedown", (e) => {
     if (!inGame() || isTouch) return;
     audio.resume();
-    if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
+    if (document.pointerLockElement !== canvas) { try { const r = canvas.requestPointerLock?.(); r?.catch?.(() => {}); } catch { /* lock refused (just exited, or embedded page) */ } return; }
     if (e.button === 0) { L.trigger = true; L.semiLock = false; fire(); }
     if (e.button === 2) L.ads = true;
   });

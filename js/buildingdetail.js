@@ -2,7 +2,7 @@
 // chajjas, hostel corridors/balconies, porches, stair rooms with black water tanks, AC units, rain pipes.
 // Everything for one building is merged into a few vertex-coloured meshes (one draw call each).
 import * as THREE from "three";
-import { BAY, FLOOR, TILE_BAYS, TILE_FLOORS, winLayout } from "./textures.js?v=1796154327";
+import { BAY, FLOOR, TILE_BAYS, TILE_FLOORS, winLayout } from "./textures.js?v=1796156823";
 
 // ---------- polygon helpers (data space: [x east, y north]) ----------
 export function cleanPoly(pts) {
@@ -98,7 +98,9 @@ function unit(name) {
     let g;
     if (name === "box") g = new THREE.BoxGeometry(1, 1, 1);
     else if (name.startsWith("cyl")) g = new THREE.CylinderGeometry(0.5, 0.5, 1, +name.slice(3));
-    g = g.toNonIndexed();
+    else if (name === "ico") g = new THREE.IcosahedronGeometry(0.5, 0);
+    else if (name.startsWith("cone")) g = new THREE.ConeGeometry(0.5, 1, +name.slice(4));
+    if (g.index) g = g.toNonIndexed();
     UNITS[name] = { p: g.attributes.position.array, n: g.attributes.normal.array };
   }
   return UNITS[name];

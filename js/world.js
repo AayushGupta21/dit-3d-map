@@ -2,8 +2,10 @@
 // Scene space: x = east (m), y = up (m), z = south (m). Data space: [x east, y north].
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { makeFacade, makeGlow, makeRoofTexture, makeTileTexture, makeGrainTexture, STYLES, FLOOR } from "./textures.js?v=1796154327";
-import { buildingDetail, facadeWalls } from "./buildingdetail.js?v=1796154327";
+import { makeFacade, makeGlow, makeRoofTexture, makeTileTexture, makeGrainTexture, STYLES, FLOOR } from "./textures.js?v=1796156823";
+import { buildingDetail, facadeWalls } from "./buildingdetail.js?v=1796156823";
+import { isChanakya, buildChanakya, chanakyaLawn } from "./chanakya.js?v=1796156823";
+import { buildRoads, kerbRuns } from "./roads.js?v=1796156823";
 
 export const toV3 = (p, h = 0) => new THREE.Vector3(p[0], h, -p[1]);
 
@@ -71,29 +73,6 @@ function kerbStrip(pts, off, side, width, height) {
   return g.toNonIndexed();
 }
 
-/** Dashed white centre line. */
-function dashLine(pts, y) {
-  const geos = [];
-  let carry = 0;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i], b = pts[i + 1];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    let d = carry;
-    while (d < len) {
-      const L = Math.min(2.5, len - d);
-      const t0 = d / len, t1 = (d + L) / len;
-      geos.push(ribbon([[a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0], [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1]], 0.18, y).toNonIndexed());
-      d += 6;
-    }
-    carry = d - len;
-  }
-  return geos.length ? mergeGeometries(geos) : new THREE.BufferGeometry();
-}
-
-function discs(points, r, y, seg = 12) {
-  return points.map(([x, z]) => { const g = new THREE.CircleGeometry(r, seg); g.rotateX(-Math.PI / 2); g.translate(x, y, -z); return g; });
-}
-
 function pointIn([x, y], p) {
   let ins = false;
   for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
@@ -106,7 +85,7 @@ function pointIn([x, y], p) {
 /** Tall flagpole with an Indian tricolour (the landmark in front of Chanakya). */
 function addFlag(scene, c) {
   const g = new THREE.Group();
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.35, 32, 10), new THREE.MeshStandardMaterial({ color: "#d9dce0", metalness: 0.6, roughness: 0.35 }));
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.35, 32, 10), new THREE.MeshStandardMaterial({ color: "#f3f3f0", metalness: 0.15, roughness: 0.4 }));
   pole.position.y = 16; pole.castShadow = true;
   g.add(pole);
   const cv = document.createElement("canvas"); cv.width = 300; cv.height = 200;
@@ -198,28 +177,8 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     if (f.flag) addFlag(scene, f.c);
   }
 
-  // ---- roads ----
-  const kerb = [], asphalt = [], paths = [], joints = [], kerbJoints = [];
-  for (const r of data.roads) {
-    if (r.pts.length < 2) continue;
-    const foot = r.w <= 2.5;
-    if (foot) { paths.push(ribbon(r.pts, r.w, 0.1)); continue; }
-    kerb.push(ribbon(r.pts, r.w + 1.2, 0.1));
-    asphalt.push(ribbon(r.pts, r.w, 0.14));
-    joints.push(...discs(r.pts, r.w / 2, 0.14));
-    kerbJoints.push(...discs(r.pts, (r.w + 1.2) / 2, 0.1));
-  }
-  const addMerged = (geos, color, rough = 0.95) => {
-    if (!geos.length) return null;
-    const m = new THREE.Mesh(mergeGeometries(geos.map((g) => g.index ? g.toNonIndexed() : g).map((g) => { g.deleteAttribute("uv"); return g; })),
-      new THREE.MeshStandardMaterial({ color, roughness: rough, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
-    m.receiveShadow = true;
-    scene.add(m);
-    return m;
-  };
-  addMerged([...kerb, ...kerbJoints], "#cfd1cc");
-  addMerged([...asphalt, ...joints], "#4f545c", 0.9);
-  addMerged(paths, "#b9614a"); // red paver walkways, as seen on campus
+  // ---- roads: one connected network with seamless junctions, markings and paved footpaths (roads.js) ----
+  handles.roads = buildRoads(scene, data, { lite, anisotropy });
 
   // Yellow-and-black kerb stones along both edges of drivable roads (the DIT look).
   const kerbTex = (() => {
@@ -231,19 +190,13 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     tx.magFilter = THREE.NearestFilter;
     return tx;
   })();
-  const kerbGeos = [], lineGeos = [];
-  for (const r of data.roads) {
-    if (r.pts.length < 2 || r.w <= 2.5) continue;
-    for (const side of [-1, 1]) kerbGeos.push(kerbStrip(r.pts, r.w / 2 + 0.15, side, 0.35, 0.3));
-    if (r.w >= 5) { const dl = dashLine(r.pts, 0.16); if (dl.attributes.position) lineGeos.push(dl); }
-  }
+  // kerbs stop at junction mouths, so roads meeting from the side aren't blocked by a kerb line
+  const kerbGeos = [];
+  for (const k of kerbRuns(data)) if (k.pts.length >= 2) kerbGeos.push(kerbStrip(k.pts, k.w / 2 + 0.15, k.side, 0.35, 0.3));
   if (kerbGeos.length) {
     const m = new THREE.Mesh(mergeGeometries(kerbGeos), new THREE.MeshStandardMaterial({ map: kerbTex, roughness: 0.7 }));
     m.castShadow = false; m.receiveShadow = true;
     scene.add(m);
-  }
-  if (lineGeos.length) {
-    scene.add(new THREE.Mesh(mergeGeometries(lineGeos), new THREE.MeshBasicMaterial({ color: "#f4f4ef", transparent: true, opacity: 0.85 })));
   }
 
   if (data.boundary && data.boundary.length > 2) buildWalls(scene, data.boundary, data.roads, (data.connectors || []).filter((c) => c.type === "gate"));
@@ -283,7 +236,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
       .replace("#include <metalnessmap_fragment>", "float metalnessFactor = mix(metalness, 0.4, vFx.x);")
       .replace("vec3 totalEmissiveRadiance = emissive;", "vec3 totalEmissiveRadiance = emissive * vFx.y;");
   };
-  const usedStyles = new Set(data.buildings.map((b) => (STYLES[b.style] ? b.style : "concrete")));
+  const usedStyles = new Set(data.buildings.filter((b) => !isChanakya(b)).map((b) => (STYLES[b.style] ? b.style : "concrete")));
   if (data.context && data.context.length) usedStyles.add("house");
   const facades = {};
   for (const name of usedStyles) {
@@ -314,6 +267,20 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     const group = new THREE.Group();
     group.userData = { kind: "building", id: b.id };
     const rnd = seeded(hashId(b.id));
+
+    if (isChanakya(b)) { // modelled from a photo: own facade atlas, piers, corner tower, portico (js/chanakya.js)
+      const lawn = data.features.find((f) => f.flag) || data.features.find((f) => /chanakya/i.test(f.name || ""));
+      const ch = buildChanakya(b, h, { lite, anisotropy, rnd, lawnC: lawn && lawn.c, facadeOBC, detailMat, roofMat });
+      for (const m of ch.meshes) group.add(m);
+      handles.facadeMats.push(ch.facadeMat);
+      const lg = chanakyaLawn(lawn, ch.front, { lite });
+      if (lg) { const lm = new THREE.Mesh(lg, detailMat); lm.castShadow = lm.receiveShadow = true; scene.add(lm); }
+      group.traverse((o) => { if (o.isMesh) o.userData = { kind: "building", id: b.id }; });
+      scene.add(group);
+      handles.pickables.push(group);
+      handles.buildingById.set(b.id, { data: b, group, height: h });
+      continue;
+    }
 
     const tint = new THREE.Color(1, 1, 1).multiplyScalar(0.94 + rnd() * 0.08);
     const walls = new THREE.Mesh(facadeWalls(b.pts, 0, h, { uOff: (rnd() * 8) | 0, vOff: (rnd() * 8) | 0, tint }), facades[styleName]);
@@ -387,7 +354,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     }
   }
 
-  if (data.connectors) buildConnectors(scene, data.connectors, handles);
+  if (data.connectors) buildConnectors(scene, data.connectors, handles, { chanakyaPortico: data.buildings.some(isChanakya) });
 
   // ---- trees (instanced) ----
   const rnd = seeded(42);
@@ -470,7 +437,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
 
 
 // ---------- bridges, ramps, stairs, gates, amphitheatre (from the route log) ----------
-function buildConnectors(scene, list, handles) {
+function buildConnectors(scene, list, handles, { chanakyaPortico = false } = {}) {
   const deckMat = new THREE.MeshStandardMaterial({ color: "#d8d2c6", roughness: 0.8 });
   const railMat = new THREE.MeshStandardMaterial({ color: "#c9ccd1", metalness: 0.6, roughness: 0.35 });
   const roofMat = new THREE.MeshStandardMaterial({ color: "#a8472f", roughness: 0.8 });
@@ -517,6 +484,8 @@ function buildConnectors(scene, list, handles) {
           pier.position.set(p[0], hh / 2, -p[1]); pier.castShadow = true; g.add(pier);
         }
       }
+    } else if (c.type === "stairs" && chanakyaPortico && /chanakya/i.test(c.name || "")) {
+      continue; // the steps are part of the Chanakya portico podium
     } else if (c.type === "stairs") {
       const [a, b] = c.pts, ang = Math.atan2(b[1] - a[1], b[0] - a[0]), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const steps = 7;
@@ -563,6 +532,8 @@ function buildConnectors(scene, list, handles) {
         arm.position.set(0, 1.0, 2.5); gg.add(arm);
       }
       g.add(gg);
+    } else if (c.type === "portico" && chanakyaPortico) {
+      continue; // the Chanakya block builds its own entrance portico, attached to the facade
     } else if (c.type === "portico") {
       // flat cream canopy on dark brick piers, slatted underside, at the Chanakya entrance (NR 4:18–4:22)
       const [a, b] = c.pts;

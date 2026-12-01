@@ -394,3 +394,190 @@ export function makeGlow() {
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+// ---------- Chanakya Block (the DIT University front block) ----------
+// One atlas, sampled with explicit UVs (no wrapping), in metres from the bottom-left:
+//   4 bay cells (cream recess between brick piers, three window rows) | corner tower front | brick swatch | cream swatch
+//   and, along the top, the "DIT UNIVERSITY" portico fascia.
+export const CHK = (() => {
+  const cellW = 3.4, cells = 4, cellH = 19.2, TW = 5.6, BR = 2.4, CR = 0.8;
+  const towerX = cells * cellW, brickX = towerX + TW, creamX = brickX + BR;
+  const FW = 17.6, FH = 2.4;
+  return {
+    cellW, cells, cellH, TW, BR, CR, towerX, brickX, creamX, AW: creamX + CR, AH: cellH + FH + 0.2, fasY: cellH, FW, FH,
+    winW: 1.36, win: [[1.3, 4.3], [6.8, 9.4], [10.6, 14.6]], // ground, first, second floor glass (y0, y1)
+    towerTop: 16.0, strip: [1.45, 4.15, 0.9, 13.7],               // tower glass strip x0, x1, y0, y1 (inside the tower panel)
+    cream: "#ecd3a0", brick: "#7a4a4c",
+  };
+})();
+
+export function makeChanakyaFacade(maxAniso = 4, lite = false) {
+  const K = CHK, S = lite ? 20 : 48;
+  const W = Math.round(K.AW * S), H = Math.round(K.AH * S);
+  const col = canvas(W, H), glow = canvas(W, H);
+  const c = col.getContext("2d"), g = glow.getContext("2d");
+  const SH = S / 2, WH = Math.round(W / 2), HH = Math.round(H / 2);
+  const hcv = lite ? null : canvas(WH, HH, "height");
+  const hc = hcv ? hcv.getContext("2d", { willReadFrequently: true }) : null;
+  const rnd = seeded(4242);
+  const R = (x, y, w, h) => [x * S, H - (y + h) * S, w * S, h * S];
+  const rect = (x, y, w, h, fill, ht) => {
+    if (fill != null) { c.fillStyle = fill; c.fillRect(...R(x, y, w, h)); }
+    if (hc && ht != null) { hc.fillStyle = `rgb(${ht},${ht},${ht})`; hc.fillRect(x * SH, HH - (y + h) * SH, w * SH, h * SH); }
+  };
+  const vgrad = (x, y, w, h, stops) => { // vertical gradient, stops listed top -> bottom
+    const gr = c.createLinearGradient(0, H - (y + h) * S, 0, H - y * S);
+    stops.forEach(([t, cc]) => gr.addColorStop(t, cc));
+    c.fillStyle = gr; c.fillRect(...R(x, y, w, h));
+  };
+  const cream = hexRGB(K.cream), brickBase = hexRGB(K.brick);
+  g.clearRect(0, 0, W, H);
+  if (hc) { hc.fillStyle = "rgb(128,128,128)"; hc.fillRect(0, 0, WH, HH); }
+
+  // ---- surfaces ----
+  const stucco = (x0, y0, w, h, base) => {
+    rect(x0, y0, w, h, css(base), 128);
+    const n = (w * h * S * S) / (lite ? 90 : 45);
+    for (let i = 0; i < n; i++) {
+      c.fillStyle = rnd() < 0.5 ? "rgba(60,45,25,0.06)" : "rgba(255,250,235,0.08)";
+      c.fillRect((x0 + rnd() * w) * S, H - (y0 + rnd() * h) * S, 1 + rnd() * 1.5, 1 + rnd() * 1.5);
+    }
+    for (let i = 0; i < w * h / 6; i++) { // weathering blotches and rain streaks
+      const x = (x0 + rnd() * w) * S, y = H - (y0 + rnd() * h) * S, r = (0.4 + rnd() * 1.2) * S;
+      const gr = c.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, `rgba(90,70,40,${0.04 + rnd() * 0.05})`); gr.addColorStop(1, "rgba(90,70,40,0)");
+      c.save(); c.beginPath(); c.rect(...R(x0, y0, w, h)); c.clip();
+      c.fillStyle = gr; c.fillRect(x - r, y - r, r * 2, r * 2);
+      c.restore();
+    }
+  };
+  const BH = 0.09, BLn = 0.25, MO = lite ? 0 : 0.014;
+  const bricks = (x0, y0, w, h) => {
+    rect(x0, y0, w, h, css(mixc(brickBase, [182, 172, 164], 0.6)), 100); // mortar
+    c.save(); c.beginPath(); c.rect(...R(x0, y0, w, h)); c.clip();
+    if (hc) { hc.save(); hc.beginPath(); hc.rect(x0 * SH, HH - (y0 + h) * SH, w * SH, h * SH); hc.clip(); }
+    let r = 0;
+    for (let y = y0; y < y0 + h; y += BH, r++) {
+      for (let x = x0 - (r % 2) * BLn / 2; x < x0 + w; x += BLn) {
+        let k = shade(brickBase, 0.8 + rnd() * 0.38);
+        k = mixc(k, [k[0] * 1.08, k[1] * 0.92, k[2] * 0.95], rnd());
+        if (rnd() < 0.08) k = shade(k, 0.68);
+        if (rnd() < 0.05) k = mixc(k, [150, 120, 112], 0.45);
+        rect(x + MO / 2, y + MO / 2, BLn - MO, BH - MO, css(k), 150 + ((rnd() * 16) | 0));
+      }
+    }
+    c.restore(); if (hc) hc.restore();
+  };
+  const glass = (x, y, w, h, light) => {
+    const t = 0.85 + rnd() * 0.3;
+    vgrad(x, y, w, h, [[0, css(shade([150, 160, 168], light * t))], [0.3, css(shade([78, 88, 96], t))], [0.5, css(shade([30, 37, 45], t))], [1, css(shade([22, 27, 33], t))]]);
+    const sx = x + rnd() * w * 0.6; // diagonal sheen
+    c.fillStyle = "rgba(255,255,255,0.06)"; c.fillRect(...R(sx, y, w * 0.25, h));
+    rect(x, y, w, h, null, 64);
+  };
+  const litWarm = [[255, 206, 140], [255, 222, 172], [255, 214, 150]], litCool = [[214, 232, 255], [236, 243, 255]];
+  const glowRect = (x, y, w, h, p = 0.5) => {
+    if (rnd() < p) {
+      let lc = rnd() < 0.55 ? litCool[(rnd() * 2) | 0] : litWarm[(rnd() * 3) | 0];
+      lc = shade(lc, 0.7 + rnd() * 0.3);
+      const lg = g.createLinearGradient(0, H - (y + h) * S, 0, H - y * S);
+      lg.addColorStop(0, css(lc)); lg.addColorStop(1, css(shade(lc, 0.6)));
+      g.fillStyle = lg;
+    } else g.fillStyle = "rgba(0,0,0,1)";
+    g.fillRect(...R(x, y, w, h));
+  };
+
+  // ---- bay cells: cream recess with three window rows (brick piers are geometry and hide the cell edges) ----
+  for (let k = 0; k < K.cells; k++) {
+    const x0 = k * K.cellW;
+    stucco(x0, 0, K.cellW, K.cellH, cream);
+    // ambient occlusion against the piers either side of the recess
+    for (const [xa, dir] of [[x0 + 0.75, 1], [x0 + K.cellW - 0.75, -1]]) {
+      const gr = c.createLinearGradient(xa * S, 0, (xa + dir * 0.35) * S, 0);
+      gr.addColorStop(0, "rgba(40,28,15,0.28)"); gr.addColorStop(1, "rgba(40,28,15,0)");
+      c.fillStyle = gr; c.fillRect(...R(Math.min(xa, xa + dir * 0.35), 0, 0.35, K.cellH));
+    }
+    vgrad(x0, K.cellH - 0.6, K.cellW, 0.6, [[0, "rgba(50,40,25,0.25)"], [1, "rgba(50,40,25,0)"]]); // parapet top grime
+    const wx = x0 + (K.cellW - K.winW) / 2;
+    K.win.forEach(([y0, y1], f) => {
+      const fw = 0.07;
+      rect(wx - fw, y0 - fw, K.winW + fw * 2, y1 - y0 + fw * 2, "#2e2c2b", 110);
+      glass(wx, y0, K.winW, y1 - y0, f === 0 ? 0.75 : 1);
+      if (rnd() < 0.3) { // pale vertical blinds behind the lower part of the glass
+        const bt = y0 + (y1 - y0) * (0.35 + rnd() * 0.4);
+        c.fillStyle = "rgba(200,198,190,0.55)"; c.fillRect(...R(wx, y0, K.winW, bt - y0));
+        c.fillStyle = "rgba(0,0,0,0.12)"; for (let x = wx; x < wx + K.winW; x += 0.1) c.fillRect(...R(x, y0, 0.025, bt - y0));
+      }
+      glowRect(wx, y0, K.winW, y1 - y0, f === 0 ? 0.55 : 0.45);
+      if (f === 2) { rect(wx, y1 - 1.35, K.winW, 0.06, "#2e2c2b", 110); g.clearRect(...R(wx, y1 - 1.35, K.winW, 0.06)); } // transom
+      rect(wx + K.winW / 2 - 0.025, y0, 0.05, y1 - y0, "#2e2c2b", 110); g.clearRect(...R(wx + K.winW / 2 - 0.025, y0, 0.05, y1 - y0));
+      vgrad(wx, y1 - 0.25, K.winW, 0.25, [[0, "rgba(0,0,0,0.35)"], [1, "rgba(0,0,0,0)"]]); // reveal shadow
+      rect(wx - 0.1, y0 - fw - 0.07, K.winW + 0.2, 0.07, css(shade(cream, 1.08)), 190); // sill
+      vgrad(wx - 0.1, y0 - fw - 0.35, K.winW + 0.2, 0.28, [[0, "rgba(60,45,25,0.18)"], [1, "rgba(60,45,25,0)"]]);
+    });
+  }
+
+  // ---- corner tower front: brick, tall glass strip, CHANAKYA lettering ----
+  {
+    const x0 = K.towerX, [sx0, sx1, sy0, sy1] = K.strip;
+    bricks(x0, 0, K.TW, K.cellH);
+    const gx = x0 + sx0, gw = sx1 - sx0, gh = sy1 - sy0;
+    rect(gx - 0.16, sy0 - 0.16, gw + 0.32, gh + 0.32, "#2a2624", 70); // deep reveal
+    glass(gx, sy0, gw, gh, 1.15);
+    vgrad(gx, sy1 - 0.5, gw, 0.5, [[0, "rgba(0,0,0,0.4)"], [1, "rgba(0,0,0,0)"]]);
+    const rows = [];
+    for (let y = sy0; y < sy1 - 0.2; y += 1.06) rows.push(y);
+    for (const y of rows) for (let p = 0; p < 3; p++) glowRect(gx + (p * gw) / 3, y, gw / 3, Math.min(1.06, sy1 - y), 0.5);
+    for (let p = 1; p < 3; p++) { const mx = gx + (p * gw) / 3 - 0.035; rect(mx, sy0, 0.07, gh, "#2a2a2c", 120); g.clearRect(...R(mx, sy0, 0.07, gh)); }
+    for (const y of rows.slice(1)) { rect(gx, y - 0.03, gw, 0.06, "#2a2a2c", 120); g.clearRect(...R(gx, y - 0.03, gw, 0.06)); }
+    for (const fy of [4.6, 9.15]) { rect(gx, fy, gw, 0.45, "#3a3a3d", 100); g.clearRect(...R(gx, fy, gw, 0.45)); } // floor spandrels
+    // lettering
+    const cap = 0.6;
+    c.save();
+    c.fillStyle = "#ebe0c6"; c.textAlign = "center"; c.textBaseline = "alphabetic";
+    c.font = `600 ${Math.round(cap * 1.38 * S)}px "Trebuchet MS", "Segoe UI", Arial, sans-serif`;
+    if ("letterSpacing" in c) c.letterSpacing = `${Math.round(0.06 * S)}px`;
+    c.shadowColor = "rgba(0,0,0,0.35)"; c.shadowOffsetX = 1; c.shadowOffsetY = 1;
+    c.fillText("CHANAKYA", (x0 + K.TW / 2) * S, H - 14.75 * S, (K.TW - 0.6) * S);
+    c.restore();
+    if (hc) rect(x0 + 0.4, 14.7, K.TW - 0.8, cap + 0.1, null, 140);
+  }
+  bricks(K.brickX, 0, K.BR, K.AH);
+  stucco(K.creamX, 0, K.CR, K.AH, cream);
+
+  // ---- portico fascia: "DIT ✓ UNIVERSITY" in black on cream ----
+  {
+    const y0 = K.fasY, fc = shade(cream, 1.03);
+    stucco(0, y0, K.FW, K.FH, fc);
+    vgrad(0, y0, K.FW, 0.5, [[0, "rgba(60,45,25,0)"], [1, "rgba(60,45,25,0.2)"]]);
+    rect(0, y0 + K.FH - 0.05, K.FW, 0.05, "rgba(255,255,255,0.3)", 170);
+    const capH = 0.62, px = Math.round(capH * 1.38 * S);
+    c.save();
+    c.fillStyle = "#1e1e20"; c.textBaseline = "alphabetic";
+    c.font = `bold ${px}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+    if ("letterSpacing" in c) c.letterSpacing = `${Math.round(0.05 * S)}px`;
+    const wD = c.measureText("DIT").width, wU = c.measureText("UNIVERSITY").width, gap = 0.95 * S;
+    const total = wD + gap + wU;
+    let x = (K.FW * S - total) / 2 - 0.6 * S;
+    const base = H - (y0 + K.FH / 2 - capH / 2) * S;
+    c.fillText("DIT", x, base);
+    // logo mark: teal hook rising out of the T, like the DIT emblem
+    const lx = x + wD + 0.12 * S, top = base - capH * 1.15 * S;
+    c.strokeStyle = "#1f8c97"; c.lineWidth = 0.11 * S; c.lineCap = "round";
+    c.beginPath(); c.moveTo(lx, base - capH * 0.15 * S); c.quadraticCurveTo(lx + 0.1 * S, top + 0.05 * S, lx + 0.62 * S, top); c.stroke();
+    c.strokeStyle = "#1e1e20"; c.lineWidth = 0.09 * S;
+    c.beginPath(); c.moveTo(lx + 0.5 * S, top + 0.1 * S); c.lineTo(lx + 0.5 * S, base); c.stroke();
+    c.fillText("UNIVERSITY", x + wD + gap, base);
+    c.restore();
+  }
+
+  const mk = (cv, srgb) => {
+    const t = new THREE.CanvasTexture(cv);
+    t.anisotropy = maxAniso;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const out = { map: mk(col, true), emissiveMap: mk(glow, true), normalMap: null };
+  if (hc) out.normalMap = mk(heightToNormal(hc, WH, HH, 4), false);
+  return out;
+}
