@@ -2,9 +2,9 @@
 // Injected on first use so the map page stays light until someone presses Play.
 
 const CSS = `
-.gm-modal{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.5);padding:16px;z-index:30}
+.gm-modal{position:fixed;inset:0;display:flex;overflow:auto;background:rgba(0,0,0,.5);padding:16px;z-index:30;overscroll-behavior:contain}
 .gm-card{background:var(--panel);border:1px solid var(--line);border-radius:18px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 30px rgba(0,0,0,.25)}
-.gm-start{position:relative;width:min(420px,100%);padding:22px;display:flex;flex-direction:column;gap:12px}
+.gm-start{position:relative;margin:auto;width:min(420px,100%);padding:22px;display:flex;flex-direction:column;gap:12px}
 .gm-start h2{margin:0}.gm-start p{margin:0}
 .gm-field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)}
 .gm-start input,.gm-set input[type=text]{height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06);font-size:16px}
@@ -95,14 +95,104 @@ body.gm-touch .gm-use{bottom:auto;top:58%;padding:14px 20px;font-size:16px}body.
 @keyframes gmUse{50%{box-shadow:0 0 0 6px rgba(63,224,160,.25)}}
 body.gaming .crosshair,body.gaming .walkexit,body.gaming .info,body.gaming .walkhint,body.gaming #labels{display:none!important}
 body.gaming:not(.gm-touch) .joystick{display:none}
-body.gm-touch .gm-right{right:auto;left:50%;transform:translateX(-50%);bottom:12px;text-align:center;padding:6px 12px;min-width:0}
-body.gm-touch .gm-ammo{font-size:22px}body.gm-touch .gm-slots{display:none}
-body.gm-touch .gm-left{left:auto;right:auto;top:12px;bottom:auto;left:50%;transform:translateX(-50%);width:200px;padding:6px 10px;margin-top:44px}
-body.gm-touch .gm-top{font-size:15px;padding:4px 12px}
-body.gm-touch .gm-mini{width:110px;height:110px}
-body.gm-touch .gm-feed{top:104px}
-body.gm-touch .gm-lobby{top:auto;bottom:12px;left:12px;right:12px;width:auto;max-height:55vh}
+/* lobby fold: tap the code row to collapse the lobby and see / fight */
+.gm-fold{display:flex;flex-direction:column;gap:10px}
+.gm-fold>summary{list-style:none;cursor:pointer;-webkit-user-select:none;user-select:none}
+.gm-fold>summary::-webkit-details-marker{display:none}
+.gm-chev{flex:none;width:28px;height:28px;display:grid;place-items:center;border-radius:8px;background:rgba(255,255,255,.07);color:var(--muted);font-size:13px;transition:transform .2s}
+.gm-fold:not([open]) .gm-chev{transform:rotate(180deg)}
+.gm-fold:not([open])>summary .gm-muted{display:none}
+.gm-body{display:flex;flex-direction:column;gap:10px}
+.gm-rotate{display:none}
+.gm-head #gmCopy{margin-left:auto}
 @media (max-width:720px){.gm-lobby{top:auto;bottom:12px;left:12px;right:12px;width:auto;max-height:55vh}.gm-big{font-size:18px}}
+/* ---------- phones / tablets (touch) ---------- */
+#gmRoot{--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+body.gm-touch #gmHud,body.gm-touch .gm-lobby summary{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body.gm-touch .gm-tb{background:rgba(22,30,44,.42);border-color:rgba(255,255,255,.35);-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;padding:0;line-height:1}
+body.gm-touch .gm-fire{background:rgba(229,72,59,.62);border-color:rgba(255,255,255,.5)}
+body.gm-touch .gm-tb:active,body.gm-touch .gm-tb.on{background:rgba(242,192,98,.85);color:#1d1a12}
+body.gm-touch .gm-use{-webkit-touch-callout:none}
+body.gm-touch .gm-lobby{z-index:7;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+body.gm-touch .gm-board,body.gm-touch .gm-set{max-height:calc(100vh - 24px);overflow:auto}
+/* portrait (secondary) */
+body.gm-touch .gm-right{right:auto;left:calc(16px + var(--sl));bottom:calc(170px + var(--sb));transform:none;text-align:left;padding:6px 12px;min-width:0}
+body.gm-touch .gm-ammo{font-size:22px}body.gm-touch .gm-slots{display:none}
+body.gm-touch .gm-left{right:auto;top:auto;left:calc(16px + var(--sl));bottom:calc(228px + var(--sb));transform:none;width:150px;padding:6px 10px;margin:0}
+body.gm-touch .gm-top{font-size:14px;padding:4px 10px;gap:8px;top:calc(12px + var(--st))}
+body.gm-touch .gm-ts{font-size:13px}
+body.gm-touch .gm-tools{top:calc(12px + var(--st));left:calc(12px + var(--sl));gap:6px}
+body.gm-touch .gm-tools .pill{height:36px;padding:0 11px;font-size:13px}
+body.gm-touch .gm-mini{width:96px;height:96px;top:calc(56px + var(--st));left:calc(12px + var(--sl))}
+body.gm-touch .gm-sb{top:calc(12px + var(--st));right:calc(12px + var(--sr));height:36px}
+body.gm-touch .gm-flagst{top:calc(52px + var(--st));max-width:40vw;text-align:center;font-size:12px}
+body.gm-touch .gm-feed{top:calc(56px + var(--st));right:calc(12px + var(--sr));max-width:52vw}
+body.gm-touch:has(#gmFlagSt:not([hidden])) .gm-feed{top:calc(92px + var(--st))}
+body.gm-touch .gm-feed div{font-size:12px}
+body.gm-touch .gm-sw,body.gm-touch .gm-tt{height:48px}
+body.gm-touch .gm-lobby{top:calc(160px + var(--st));bottom:auto;left:calc(10px + var(--sl));right:calc(10px + var(--sr));width:auto;max-height:max(150px,calc(100vh - 500px - var(--st)));padding:12px}
+body.gm-touch .gm-lobby .pill{height:38px}
+@media (orientation:portrait){
+ body.gm-touch.gaming .gm-rotate{display:flex;position:fixed;left:50%;top:34%;transform:translateX(-50%);z-index:9;align-items:center;gap:10px;padding:10px 16px;border-radius:14px;
+  background:rgba(18,26,38,.88);border:1px solid var(--line);font-size:14px;font-weight:600;white-space:nowrap;pointer-events:none;animation:gmRot 7s ease forwards}
+ .gm-rotate i{font-style:normal;font-size:22px;display:inline-block;animation:gmRotI 1.4s ease-in-out 3}
+}
+@keyframes gmRot{0%{opacity:0;transform:translate(-50%,8px)}8%,80%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;visibility:hidden}}
+@keyframes gmRotI{50%{transform:rotate(-90deg)}}
+/* landscape phone: the main way to play */
+@media (orientation:landscape) and (max-height:500px){
+ body.gm-touch .gm-tools{top:calc(8px + var(--st));left:calc(10px + var(--sl));gap:6px}
+ body.gm-touch .gm-tools .pill{height:34px;padding:0 12px;font-size:13px}
+ body.gm-touch .gm-mini{top:calc(48px + var(--st));left:calc(10px + var(--sl));width:84px;height:84px;border-radius:12px;opacity:.92}
+ body.gm-touch .gm-top{top:calc(6px + var(--st));font-size:14px;padding:3px 12px;gap:8px}
+ body.gm-touch .gm-ts{font-size:13px}
+ body.gm-touch .gm-flagst{top:calc(38px + var(--st));font-size:11px;padding:3px 10px;max-width:44vw;text-align:center}
+ body.gm-touch .gm-sb{top:calc(8px + var(--st));right:calc(10px + var(--sr));height:34px;width:auto}
+ body.gm-touch .gm-feed{top:calc(48px + var(--st));right:calc(10px + var(--sr));max-width:34vw}
+ body.gm-touch .gm-feed div{font-size:11px;padding:3px 9px}
+ body.gm-touch .gm-feed div:nth-child(n+4){display:none}
+}
+@media (orientation:landscape) and (max-height:340px){
+ body.gm-touch .gm-feed div:nth-child(n+3){display:none}
+ body.gm-touch .gm-mini{width:72px;height:72px}
+}
+@media (orientation:landscape) and (max-height:500px){
+ body.gm-touch .gm-big{top:22%;font-size:17px;padding:8px 16px}
+ body.gm-touch .gm-left{top:auto;bottom:calc(8px + var(--sb));left:50%;transform:translateX(calc(-100% - 4px));width:140px;margin:0;padding:5px 9px;gap:4px}
+ body.gm-touch .gm-hp-row{font-size:12px}
+ body.gm-touch .gm-right{bottom:calc(8px + var(--sb));left:50%;right:auto;transform:translateX(4px);padding:4px 10px;text-align:left}
+ body.gm-touch .gm-wname{font-size:11px}body.gm-touch .gm-ammo{font-size:18px}body.gm-touch .gm-ammo small{font-size:12px}
+ body.gm-touch .gm-use{top:auto;left:44%;bottom:calc(64px + var(--sb));padding:7px 13px;font-size:13.5px;gap:8px}body.gm-touch .gm-use .gm-hand{font-size:17px}
+ /* thumb cluster around FIRE */
+ body.gm-touch .gm-fire{right:calc(22px + var(--sr));bottom:calc(40px + var(--sb));width:84px;height:84px;font-size:14px}
+ body.gm-touch .gm-adsb{right:calc(116px + var(--sr));bottom:calc(92px + var(--sb));width:54px;height:54px}
+ body.gm-touch .gm-rl{right:calc(118px + var(--sr));bottom:calc(24px + var(--sb));width:50px;height:50px}
+ body.gm-touch .gm-jp{right:calc(34px + var(--sr));bottom:calc(136px + var(--sb));width:58px;height:58px}
+ body.gm-touch .gm-cr{right:calc(102px + var(--sr));bottom:calc(158px + var(--sb));width:50px;height:50px}
+ body.gm-touch .gm-sw{right:calc(180px + var(--sr));bottom:calc(16px + var(--sb));width:62px;height:48px}
+ body.gm-touch .gm-tt{right:calc(180px + var(--sr));bottom:calc(72px + var(--sb));width:62px;height:48px}
+ /* lobby = slim right-hand panel, scrollable, collapsible */
+ body.gm-touch .gm-lobby{top:calc(8px + var(--st));right:calc(8px + var(--sr));bottom:auto;left:auto;width:min(290px,40vw);max-height:calc(100vh - 16px - var(--st) - var(--sb));padding:10px 12px;gap:8px}
+ body.gm-touch .gm-lobby:has(.gm-fold:not([open])){width:auto}
+ body.gm-touch .gm-fold,body.gm-touch .gm-body{gap:7px}
+ body.gm-touch .gm-code{font-size:20px;letter-spacing:.14em}
+ body.gm-touch .gm-lobby .pill{height:34px;padding:0 12px;font-size:12.5px}
+ body.gm-touch .gm-modes{gap:5px}body.gm-touch .gm-modes .pill{height:32px;padding:0 6px;font-size:12px}
+ body.gm-touch .gm-players{font-size:13px;gap:3px}
+ body.gm-touch .gm-lobby .gm-muted{font-size:11px}
+ /* while the lobby panel is open, slide the controls left of it */
+ body.gm-touch:has(#gmLobby:not([hidden]) .gm-fold[open]) .gm-tb,
+ body.gm-touch:has(#gmLobby:not([hidden]) .gm-fold[open]) .gm-feed{margin-right:calc(min(290px,40vw) + 8px)}
+ body.gm-touch:has(#gmLobby:not([hidden]) .gm-fold[open]) .gm-right{bottom:auto;top:calc(40px + var(--st));transform:translateX(-50%)}
+ body.gm-touch:has(#gmLobby:not([hidden])) .gm-sb{display:none}
+ body.gm-touch:has(#gmLobby:not([hidden]) .gm-fold:not([open])) .gm-feed{top:calc(72px + var(--st))}
+ /* start dialog fits a 360px-tall screen */
+ .gm-modal{padding:8px}
+ .gm-start{padding:14px 18px;gap:7px;width:min(460px,100%)}
+ .gm-start h2{font-size:18px}.gm-start p.gm-muted{font-size:12px!important}
+ .gm-start input{height:38px}.gm-start .pill{height:38px}
+ .gm-set{padding:12px 16px;gap:6px}
+}
 `;
 
 const HTML = `
@@ -117,8 +207,9 @@ const HTML = `
   <p class="gm-muted" id="gmStatus"></p>
 </div></section>
 
-<section id="gmLobby" class="gm-card gm-lobby" hidden>
-  <div class="gm-head"><div><span class="gm-muted">ROOM CODE</span><div class="gm-code" id="gmRoom"></div></div><button class="pill" id="gmCopy">Copy invite link</button></div>
+<section id="gmLobby" class="gm-card gm-lobby" hidden><details class="gm-fold" open>
+  <summary class="gm-head"><div><span class="gm-muted">ROOM CODE</span><div class="gm-code" id="gmRoom"></div></div><button class="pill" id="gmCopy">Copy invite link</button><span class="gm-chev" aria-hidden="true">▲</span></summary>
+  <div class="gm-body">
   <ul class="gm-players" id="gmPlayers"></ul>
   <div class="gm-modes" id="gmModes">
     <button class="pill" data-mode="dm">Shootout</button><button class="pill" data-mode="tdm">Team Deathmatch</button>
@@ -128,7 +219,9 @@ const HTML = `
   <div class="gm-row"><button class="pill accent" id="gmStartBtn">Start game</button><button class="pill" id="gmLeave">Leave</button></div>
   <p class="gm-muted" id="gmWait"></p>
   <p class="gm-muted" id="gmKeys"></p>
-</section>
+  </div>
+</details></section>
+<div class="gm-rotate" id="gmRotate" aria-hidden="true"><i>📱</i>Turn your phone sideways for the best game</div>
 
 <div id="gmHud" hidden>
   <div class="gm-tools"><button class="gm-card pill" id="gmLeave2">Leave</button><button class="gm-card pill" id="gmSetBtn" aria-label="Settings">⚙</button></div>

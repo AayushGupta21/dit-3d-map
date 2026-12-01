@@ -26,7 +26,7 @@ const MODES = {
   hs: { name: "Hide & Seek", team: false, hide: 30e3, time: 180e3,
     info: "One seeker counts to 30 while everyone hides. Glowing green doors on some hostels lead to secret rooms on the upper floors (press E or tap ✋); the open hostels, where the rooms are inside them, how high you can climb and the furniture all change every round. The seeker gets a radar ping every 30 s. One shot finds a hider, who then joins the seekers. Hiders: press T to taunt for points." },
 };
-const MAX_PLAYERS = Infinity, TICK = 50, INTERP = 100, RESPAWN = 3000, PROTECT = 2000, OVER_TIME = 9000;
+const MAX_PLAYERS = Infinity, TICK = 50, INTERP = 100, RESPAWN = 3000, PROTECT = 3000, OVER_TIME = 9000;
 const PEERJS = ["https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js", "https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"];
 const ROOM_PREFIX = "dit3d-r2-";
 const SURF = ["none", "brick", "concrete", "metal", "ground", "player"];
@@ -103,21 +103,29 @@ export function createGame(ctx) {
     }
     return [best[0], best[1], Math.random() * Math.PI * 2];
   }
-  /** A spot 12–25 m from where someone went down, but not right next to an enemy. */
+  /**
+   * Respawn spot after a takedown: a random open spot 25–60 m (then up to 90 m) from where they went
+   * down, at least 20 m from every enemy and out of their sight, so the killer can't just farm them.
+   */
   function nearSpot(at, enemies) {
-    let best = null, bs = -Infinity;
-    for (let k = 0; k < 18; k++) {
-      const a = Math.random() * Math.PI * 2, r = 12 + Math.random() * 13;
-      const o = walk.findOpen(at[0] + Math.cos(a) * r, at[1] + Math.sin(a) * r, 2.5);
-      if (!inCampus(o)) continue;
-      const e = enemies.length ? Math.min(...enemies.map((q) => Math.hypot(q[0] - o[0], q[1] - o[1]))) : 30;
-      const dAt = Math.hypot(o[0] - at[0], o[1] - at[1]);
-      const sc = (e < 10 ? e - 100 : Math.min(e, 16)) - dAt * 0.2;
-      if (sc > bs) { bs = sc; best = o; }
+    const eyes = enemies.map((q) => new THREE.Vector3(q[0], 1.7 + (q[2] || 0) + (q[6] || 0), -q[1]));
+    const seen = (o) => { const p = new THREE.Vector3(o[0], 1.7, -o[1]); return eyes.some((e) => !lineBlocked(e, p)); };
+    let best = null, bd = -1;
+    for (const far of [60, 90]) {
+      const ok = [];
+      for (let k = 0; k < 30; k++) {
+        const a = Math.random() * Math.PI * 2, r = 25 + Math.random() * (far - 25);
+        const o = walk.findOpen(at[0] + Math.cos(a) * r, at[1] + Math.sin(a) * r, 2.5);
+        if (!inCampus(o)) continue;
+        const e = enemies.length ? Math.min(...enemies.map((q) => Math.hypot(q[0] - o[0], q[1] - o[1]))) : Infinity;
+        if (e > bd) { bd = e; best = o; }
+        if (e >= 20 && !seen(o)) ok.push(o);
+      }
+      if (ok.length) { best = ok[Math.floor(Math.random() * ok.length)]; break; }
     }
-    if (!best) return pickSpot(enemies, at, 60);
+    if (!best) return pickSpot(enemies);
     // face roughly towards where the action was
-    return [best[0], best[1], Math.atan2(-(at[0] - best[0]), at[1] - best[1])];
+    return [best[0], best[1], Math.atan2(-(at[0] - best[0]), at[1] - best[1]) + (Math.random() - 0.5) * 1.2];
   }
   function ringSpot(c, i) {
     const a = i * 2.4, r = 3 + Math.floor(i / 4) * 1.6; // spiral out so big games don't stack up
@@ -271,7 +279,7 @@ export function createGame(ctx) {
     bc({ t: "sp", id, x: r2(s[0]), y: r2(s[1]), yaw: r2(s[2]) });
   }
   const others = (id) => Object.keys(H.players).filter((k) => k !== id).map(latest).filter(Boolean);
-  const enemiesOf = (id) => Object.keys(H.players).filter((k) => k !== id && (!MODES[H.mode].team || H.players[k].team !== H.players[id].team)).map(latest).filter(Boolean);
+  const enemiesOf = (id) => Object.keys(H.players).filter((k) => k !== id && H.players[k].alive && (!MODES[H.mode].team || H.players[k].team !== H.players[id].team)).map(latest).filter(Boolean);
   function spawnFor(id, near) {
     const P = H.players[id];
     if (H.mode === "hs") return H.phase === "lobby" ? pickSpot(others(id), BASES.r, 25) : ringSpot(BASES.r, P.slot);
@@ -431,6 +439,9 @@ export function createGame(ctx) {
   }
   function hostTick() {
     const t = now();
+    // our tab was paused (phone app switch, background throttling): don't kick relay players for our own silence
+    if (t - (hostTick.lastT || t) > 2000) for (const c of conns.values()) if (c.kind === "relay") c.last = t;
+    hostTick.lastT = t;
     if (H.phase === "hide" && t >= H.end) {
       H.phase = "play"; H.end = t + MODES.hs.time; H.nextPing = t + 30000;
       feed("Ready or not, here comes the seeker!"); pushG();
@@ -516,10 +527,11 @@ export function createGame(ctx) {
   function hostDrop(id) {
     const link = conns.get(id);
     if (link && link.kind === "relay") link.close();
-    conns.delete(id); buf.delete(id);
+    conns.delete(id);
     const P = H.players[id];
-    if (!P) return;
-    dropFlag(id);
+    if (!P) { buf.delete(id); return; }
+    dropFlag(id); // before forgetting their position, so the flag lands where they were
+    buf.delete(id);
     delete H.players[id];
     feed(`${P.name} left`);
     const ps = Object.values(H.players);
@@ -618,6 +630,7 @@ export function createGame(ctx) {
   function onGameState(prev) {
     const M = me();
     if (G.phase !== lastPhase) {
+      L.radarAng = null; L.pings = []; // last round's radar (a taunt would flash the stale arrow)
       if (G.phase === "lobby") { audio.music("lobby"); if (lastPhase === "over") resetAmmo(); }
       if (G.phase === "play" && G.mode !== "hs") {
         audio.music("fight"); resetAmmo();
@@ -715,7 +728,7 @@ export function createGame(ctx) {
     if (!canShoot() || L.cd > 0 || L.reload > 0 || L.swap > 0) return;
     if (!w.auto && L.semiLock) return;
     if (walk.running) return;
-    if (A.mag <= 0) { audio.empty(); L.cd = 0.25; if (A.res > 0) startReload(); return; }
+    if (A.mag <= 0) { audio.empty(); L.cd = 0.25; L.semiLock = true; if (A.res > 0) startReload(); return; }
     A.mag--; L.cd = w.rate; L.semiLock = true; L.lastShot = now();
     const o = camera.getWorldPosition(new THREE.Vector3());
     const dir = camera.getWorldDirection(new THREE.Vector3());
@@ -797,7 +810,17 @@ export function createGame(ctx) {
     if (e.button === 0) { L.trigger = true; L.semiLock = false; fire(); }
     if (e.button === 2) L.ads = true;
   });
-  addEventListener("mouseup", (e) => { if (e.button === 0) { L.trigger = false; L.semiLock = false; } if (e.button === 2) L.ads = false; });
+  addEventListener("mouseup", (e) => {
+    if (isTouch) return; // phones: a tap elsewhere sends a fake mouseup, which used to stop the held fire button
+    if (e.button === 0) { L.trigger = false; L.semiLock = false; }
+    if (e.button === 2) L.ads = false;
+  });
+  // window lost focus / tab hidden / mouse unlocked: the matching key/button-up never arrives
+  function releaseInput() {
+    L.trigger = false; L.semiLock = false; L.boardKey = false;
+    if (!isTouch) L.ads = false;
+  }
+  addEventListener("blur", releaseInput);
   canvas.addEventListener("contextmenu", (e) => { if (inGame()) e.preventDefault(); });
   canvas.addEventListener("wheel", (e) => {
     if (!inGame() || document.pointerLockElement !== canvas) return;
@@ -811,21 +834,45 @@ export function createGame(ctx) {
     else if (k >= "1" && k <= "4") switchTo(+k - 1);
     else if (k === "tab") { e.preventDefault(); L.boardKey = true; }
     else if (k === "t") toHost({ t: "taunt" });
-    else if (k === "f") { L.trigger = true; L.semiLock = false; fire(); }
+    else if (k === "f" && !e.repeat) { L.trigger = true; L.semiLock = false; fire(); }
     else if (k === "e" && !e.repeat) useAction();
   });
+  // phones: touching the 3D view (to look) is a user gesture, so audio can start / come back after a pause
+  canvas.addEventListener("pointerdown", () => { if (inGame()) audio.resume(); });
   addEventListener("keyup", (e) => {
     const k = e.key.toLowerCase();
     if (k === "tab") L.boardKey = false;
     if (k === "f") { L.trigger = false; L.semiLock = false; }
   });
-  document.addEventListener("pointerlockchange", () => { if (active) $("gmAim").hidden = document.pointerLockElement === canvas || isTouch; });
-  const hold = (id, down, up) => {
+  document.addEventListener("pointerlockchange", () => {
+    if (!active) return;
+    const locked = document.pointerLockElement === canvas;
+    $("gmAim").hidden = locked || isTouch;
+    if (!locked && !isTouch) releaseInput();
+  });
+  /**
+   * Phone button. Each button follows its own finger (pointer capture), so it keeps working while
+   * other fingers use the joystick or look around, and sliding the finger off it doesn't let go.
+   * `drag` gets the finger's movement while held (the fire button also turns the view).
+   */
+  const hold = (id, down, up, drag) => {
     const el = $(id);
-    el.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); audio.resume(); down(); });
-    if (up) for (const ev of ["pointerup", "pointercancel", "pointerleave"]) el.addEventListener(ev, up);
+    let pid = null, lx = 0, ly = 0;
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); e.stopPropagation(); audio.resume();
+      if (pid != null && up) up();
+      pid = e.pointerId; lx = e.clientX; ly = e.clientY;
+      try { el.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+      down();
+    });
+    if (drag) el.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== pid) return;
+      drag(e.clientX - lx, e.clientY - ly, e.pointerType === "touch"); lx = e.clientX; ly = e.clientY;
+    });
+    const end = (e) => { if (e.pointerId !== pid) return; pid = null; if (up) up(); };
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(ev, end);
   };
-  hold("gmFire", () => { L.trigger = true; L.semiLock = false; fire(); }, () => { L.trigger = false; L.semiLock = false; });
+  hold("gmFire", () => { L.trigger = true; L.semiLock = false; fire(); }, () => { L.trigger = false; L.semiLock = false; }, (dx, dy, touch) => walk.dragLook(dx, dy, touch));
   hold("gmAds", () => { L.ads = !L.ads; $("gmAds").classList.toggle("on", L.ads); });
   hold("gmRl", startReload);
   hold("gmJp", () => walk.jump());
@@ -864,7 +911,7 @@ export function createGame(ctx) {
     if (walk.running) { L.stamina = Math.max(0, L.stamina - dt * 0.22); L.restT = t; if (L.stamina === 0) L.exhausted = true; }
     else if (t - (L.restT || 0) > 700) L.stamina = Math.min(1, L.stamina + dt * 0.18);
     if (L.exhausted && L.stamina > 0.3) L.exhausted = false;
-    walk.canRun = !L.exhausted && !L.ads && L.reload <= 0;
+    walk.canRun = !L.exhausted && !L.ads && L.reload <= 0 && !L.trigger; // full joystick = sprint, which can't shoot
     walk.speedMul = w.speed * (L.ads ? 0.6 : 1) * (M && M.carry ? 0.85 : 1);
     if (walk.takeLanding()) { audio.land(); L.kick = Math.max(L.kick, 0.3); }
     const p = walk.pos;
@@ -877,7 +924,7 @@ export function createGame(ctx) {
       L.reload -= dt;
       if (L.reload <= 0) { const A = L.ammo[L.w], n = Math.min(w.mag - A.mag, A.res); A.mag += n; A.res -= n; L.reload = 0; }
     }
-    if (L.trigger && w.auto) fire();
+    if (L.trigger && (w.auto || !L.semiLock)) fire(); // a semi-auto press that was blocked (sprint, cooldown) still fires
     L.bloom = Math.max(0, L.bloom - dt * 0.12);
     if (t - L.lastShot > 120 && L.recoilDebt > 0) { const r = L.recoilDebt * Math.min(1, dt * 6); L.recoilDebt -= r; walk.addLook(0, -r); }
     if (!canShoot()) L.ads = false;
@@ -902,7 +949,7 @@ export function createGame(ctx) {
     camera.rotateX(L.kick * 0.012);
     if (L.shake > 0) { camera.rotateZ((Math.random() - 0.5) * L.shake * 0.03); camera.rotateX((Math.random() - 0.5) * L.shake * 0.02); }
     if (scoped) { camera.rotateY(Math.sin(t / 700) * 0.0015); camera.rotateX(Math.cos(t / 900) * 0.0012); }
-    if (!alive) { camera.position.y = 0.45; camera.rotateZ(0.5); }
+    if (!alive) { camera.position.y = walk.floorY + 0.45; camera.rotateZ(0.5); }
     $("gmDown").hidden = alive;
 
     // view model
@@ -1005,6 +1052,10 @@ export function createGame(ctx) {
       $("gmTimer").textContent = G.phase === "lobby" ? "Lobby" : G.phase === "over" ? "Round over" : (G.phase === "hide" ? "Hide! " : "") + fmt(rem);
       if (G.phase === "play" && rem < 10500 && rem > 0) { const sec = Math.ceil(rem / 1000); if (sec !== L.lastTick) { L.lastTick = sec; audio.beep(sec <= 3); } }
     }
+    if (!isHost && hostLink && t - lastHeard > 3000 && t - (L.pauseT || 0) > 1500) {
+      L.pauseT = t;
+      hud.big("The host's game is paused (app in the background?). Waiting for them…", 2000);
+    }
     if (L.radarAng != null) hud.radar(-angDiff(L.radarAng, yaw), false);
     if (L.radarAng != null && L.pings.length && t - L.pings[L.pings.length - 1].t < 100) hud.radar(-angDiff(L.radarAng, yaw), true);
     hud.board(G, myId, L.boardKey || L.showBoard);
@@ -1019,6 +1070,8 @@ export function createGame(ctx) {
     $("gmAds").hidden = !isTouch || !canShoot();
     $("gmRl").hidden = !isTouch || !canShoot();
     for (const id of ["gmJp", "gmCr", "gmSw", "gmSb"]) $(id).hidden = !isTouch;
+    // toggles can be switched off by the game (reload, weapon swap, death): keep the buttons honest
+    if (isTouch) { $("gmAds").classList.toggle("on", L.ads); $("gmCr").classList.toggle("on", walk.crouchBtn); }
     $("gmTt").hidden = !isTouch || !(hsMode && M && M.role === "hider");
 
     // minimap (10 Hz)
@@ -1052,9 +1105,53 @@ export function createGame(ctx) {
     // phones pause background tabs (e.g. while sharing the link on WhatsApp); re-register when back
     p.on("disconnected", () => { setTimeout(() => { if (peer === p && !p.destroyed && p.disconnected) { try { p.reconnect(); } catch { /* gone */ } } }, 1000); });
   }
+  let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && peer && !peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch { /* gone */ } }
+    if (document.visibilityState === "hidden") { hiddenAt = now(); releaseInput(); return; }
+    if (peer && !peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch { /* gone */ } }
+    if (!active) return;
+    // we were paused: our own silence timers are stale, not the host's
+    lastHeard = now();
+    audio.resume();
   });
+  const wasAway = () => now() - hiddenAt < 4000 || document.visibilityState === "hidden";
+  // ---------- phones: fullscreen + landscape, and no browser gestures while playing ----------
+  // Every call is guarded: iPhone Safari has no fullscreen API, and orientation lock throws or rejects in many browsers.
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+  function goFullscreen() {
+    if (!isTouch || fsEl()) return;
+    try {
+      const el = document.documentElement, req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (!req) return;
+      const lock = () => { try { screen.orientation?.lock?.("landscape")?.catch?.(() => {}); } catch { /* not supported */ } };
+      const r = req.call(el, { navigationUI: "hide" });
+      if (r && r.then) r.then(lock, () => {}); else lock();
+    } catch { /* not allowed here */ }
+  }
+  function leaveFullscreen() {
+    try { screen.orientation?.unlock?.(); } catch { /* not locked */ }
+    try {
+      if (!fsEl()) return;
+      const r = (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+      if (r && r.catch) r.catch(() => {});
+    } catch { /* already out */ }
+  }
+  const gaming = () => document.body.classList.contains("gaming");
+  const uiTarget = (e) => { const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target; return t?.closest?.("input, select, textarea, .gm-lobby, .gm-set, .gm-board, .gm-modal"); };
+  // pull-to-refresh, page scroll and pinch zoom (pointer events for the joystick / look / buttons still work)
+  document.addEventListener("touchmove", (e) => { if (gaming() && !uiTarget(e)) e.preventDefault(); }, { passive: false });
+  // double-tap zoom on HUD bits without touch-action (but leave real buttons their click)
+  let lastTouchEnd = 0;
+  document.addEventListener("touchend", (e) => {
+    const t = now(), quick = t - lastTouchEnd < 320;
+    lastTouchEnd = t;
+    if (gaming() && quick && !uiTarget(e) && !e.target.closest?.("button, a, label, .pill")) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener("gesturestart", (e) => { if (gaming()) e.preventDefault(); }); // iOS pinch
+  // long-press text selection / callout menu
+  document.addEventListener("selectstart", (e) => { if (gaming() && !uiTarget(e)) e.preventDefault(); });
+  document.addEventListener("contextmenu", (e) => { if (gaming() && isTouch && !uiTarget(e)) e.preventDefault(); });
+
   function storeName(n) { try { localStorage.setItem("dit-mpname", JSON.stringify(n)); } catch { /* private mode */ } }
 
   async function create() {
@@ -1141,8 +1238,12 @@ export function createGame(ctx) {
     ping(); setTimeout(ping, 300); setTimeout(ping, 800);
     timers.push(setInterval(ping, 2000));
     // the relay has no "closed" event: if the host goes quiet for long, the room is gone
+    let checkT = now();
     timers.push(setInterval(() => {
-      if (active && hostLink && hostLink.kind === "relay" && now() - lastHeard > 15000) { toast("Lost the host. The room may have closed."); leave(); }
+      const t = now();
+      if (t - checkT > 6000 || document.visibilityState === "hidden") lastHeard = t; // we were the ones paused
+      checkT = t;
+      if (active && hostLink && hostLink.kind === "relay" && t - lastHeard > 30000) { toast("Lost the host. The room may have closed."); leave(); }
     }, 3000));
   }
   /** Direct WebRTC link to the host, or null if it doesn't open in time. */
@@ -1164,7 +1265,9 @@ export function createGame(ctx) {
           finish(p2pLink(c));
         });
         c.on("data", (m) => { if (m && typeof m === "object" && hostLink && hostLink.kind === "p2p") { lastHeard = now(); onNet(m); } });
-        c.on("close", () => { if (active && hostLink && hostLink.kind === "p2p") { toast("The host left, so the game ended."); leave(); } });
+        c.on("close", () => {
+          if (active && hostLink && hostLink.kind === "p2p") { toast(wasAway() ? "Lost the connection while the game was in the background." : "The host left, so the game ended."); leave(); }
+        });
       });
       p.on("error", (e) => { if (!done && (e.type === "peer-unavailable" || e.type === "network" || e.type === "server-error" || e.type === "socket-error")) { clearTimeout(to); finish(null); } });
     });
@@ -1193,6 +1296,7 @@ export function createGame(ctx) {
   }
   function begin() {
     active = true;
+    goFullscreen(); // no-op if the click already did it (or if this browser can't)
     $("gmStart").hidden = true;
     document.body.classList.add("gaming");
     $("gmHud").hidden = false;
@@ -1234,8 +1338,11 @@ export function createGame(ctx) {
     if (hide) { hide.dispose(); hide = null; }
     walk.room = null;
     audio.stop();
-    walk.frozen = false; L.trigger = false; L.ads = false; walk.crouchBtn = false;
+    walk.frozen = false; L.trigger = false; L.semiLock = false; L.ads = false; walk.crouchBtn = false;
+    L.boardKey = false; L.showBoard = false; L.radarAng = null; L.pings = []; L.enemySeen.clear();
+    $("gmAds").classList.remove("on"); $("gmCr").classList.remove("on");
     if (document.pointerLockElement) document.exitPointerLock();
+    leaveFullscreen();
     document.body.classList.remove("gaming");
     for (const id of ["gmHud", "gmLobby", "gmBlind", "gmStart", "gmBoard", "gmSet"]) $(id).hidden = true;
     exitWalk();
@@ -1251,9 +1358,11 @@ export function createGame(ctx) {
   }
 
   // ---------- buttons ----------
-  $("gmCreate").onclick = () => create().catch(() => {});
-  $("gmJoin").onclick = () => join().catch(() => {});
-  $("gmCode").addEventListener("keydown", (e) => { if (e.key === "Enter") join().catch(() => {}); });
+  // fullscreen has to be asked for inside the click itself: create / join wait on the network for seconds
+  const startFs = (p) => { goFullscreen(); return p.then(() => { if (!active) leaveFullscreen(); }, () => { if (!active) leaveFullscreen(); }); };
+  $("gmCreate").onclick = () => startFs(create());
+  $("gmJoin").onclick = () => startFs(join());
+  $("gmCode").addEventListener("keydown", (e) => { if (e.key === "Enter") startFs(join()); });
   $("gmClose").onclick = () => { if (!active) { try { peer && peer.destroy(); } catch { /* */ } peer = null; } $("gmStart").hidden = true; };
   $("gmLeave").onclick = leave;
   $("gmLeave2").onclick = leave;

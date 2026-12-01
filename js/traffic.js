@@ -310,18 +310,6 @@ export function createTraffic(scene, data, { lite = false, shadows = true } = {}
     lightMat.color.setRGB(glow, glow, glow);
 
     // people
-    const setPerson = (i, x, y, yaw, swing, bob) => {
-      dummy.position.set(x, 0.1 + bob, -y); dummy.rotation.set(0, yaw, 0); dummy.updateMatrix();
-      torsos.setMatrixAt(i, dummy.matrix); heads.setMatrixAt(i, dummy.matrix);
-      const ca = Math.cos(yaw), sa = Math.sin(yaw);
-      for (const sgn of [1, -1]) {
-        // hip is 0.1 m to the side of centre (local z), legs swing about local z axis
-        dummy.position.set(x + sa * 0.1 * sgn, 0.96 + bob, -y + ca * 0.1 * sgn);
-        dummy.rotation.set(0, yaw, swing * sgn, "YXZ");
-        dummy.updateMatrix();
-        legs.setMatrixAt(i * 2 + (sgn > 0 ? 0 : 1), dummy.matrix);
-      }
-    };
     for (let k = 0; k < walkers.length; k++) {
       const w = walkers[k];
       let moved = w.v;
@@ -346,7 +334,20 @@ export function createTraffic(scene, data, { lite = false, shadows = true } = {}
       const p = idle[k];
       setPerson(walkers.length + k, p.x, p.y, p.yaw + Math.sin(time * 0.4 + p.phase) * 0.25, 0, 0);
     }
-    for (const m of [legs, torsos, heads]) m.instanceMatrix.needsUpdate = true;
+    legs.instanceMatrix.needsUpdate = torsos.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = true;
+  }
+  // hoisted out of update() so stepping the crowd allocates nothing
+  function setPerson(i, x, y, yaw, swing, bob) {
+    dummy.position.set(x, 0.1 + bob, -y); dummy.rotation.set(0, yaw, 0); dummy.updateMatrix();
+    torsos.setMatrixAt(i, dummy.matrix); heads.setMatrixAt(i, dummy.matrix);
+    const ca = Math.cos(yaw), sa = Math.sin(yaw);
+    for (let sgn = 1; sgn >= -1; sgn -= 2) {
+      // hip is 0.1 m to the side of centre (local z), legs swing about local z axis
+      dummy.position.set(x + sa * 0.1 * sgn, 0.96 + bob, -y + ca * 0.1 * sgn);
+      dummy.rotation.set(0, yaw, swing * sgn, "YXZ");
+      dummy.updateMatrix();
+      legs.setMatrixAt(i * 2 + (sgn > 0 ? 0 : 1), dummy.matrix);
+    }
   }
 
   update(0, 0, 0);

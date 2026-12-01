@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { MapControls } from "three/addons/controls/MapControls.js";
-import { buildWorld, buildingHeight, ribbon, toV3 } from "./world.js?v=1795626584";
-import { sunPosition, sunVector, istMinutes, istDateAt, istMonth, sunTimes, fmtTime } from "./sun.js?v=1795626584";
-import { buildGraph, route } from "./routing.js?v=1795626584";
-import { openGMap } from "./gmap.js?v=1795626584";
-import { createWalk } from "./walk.js?v=1795626584";
-import { createTraffic } from "./traffic.js?v=1795626584";
+import { buildWorld, buildingHeight, ribbon, toV3 } from "./world.js?v=1796153211";
+import { sunPosition, sunVector, istMinutes, istDateAt, istMonth, sunTimes, fmtTime } from "./sun.js?v=1796153211";
+import { buildGraph, route } from "./routing.js?v=1796153211";
+import { openGMap } from "./gmap.js?v=1796153211";
+import { createWalk } from "./walk.js?v=1796153211";
+import { createTraffic } from "./traffic.js?v=1796153211";
 
 const DATA = window.CAMPUS_DATA;
 const KEY = (window.DIT_CONFIG || {}).GOOGLE_MAPS_API_KEY || "";
@@ -29,21 +29,25 @@ const store = {
   set(k, v) { try { localStorage.setItem("dit-" + k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 const isPhone = matchMedia("(max-width: 720px)").matches;
+const isTouch = matchMedia("(pointer: coarse)").matches;
 const weakDevice = (navigator.deviceMemory && navigator.deviceMemory <= 3) || (isPhone && (navigator.hardwareConcurrency || 8) <= 4);
 const lite = store.get("lite", weakDevice);
 
 // ---------- renderer / scene ----------
 const canvas = $("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lite, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, lite ? 1 : 2));
+const basePR = Math.min(window.devicePixelRatio, lite ? 1 : 2);
+renderer.setPixelRatio(basePR);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = !lite;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// soft PCF takes ~4x the shadow texture reads of plain PCF; phones can't afford that per pixel
+renderer.shadowMap.type = isTouch ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog("#cfe3f2", 650, 2200);
+const fogLin = new THREE.Fog("#cfe3f2", 650, 2200), fogExp = new THREE.FogExp2("#cfe3f2", 0.0012);
+scene.fog = fogLin;
 
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 1, 6000);
 const HOME = { target: new THREE.Vector3(-70, 0, 60), pos: new THREE.Vector3(-170, 300, 400) };
@@ -132,6 +136,7 @@ sc.left = -420; sc.right = 420; sc.top = 420; sc.bottom = -420; sc.near = 50; sc
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.6;
 scene.add(sun, sun.target);
+const sunDir = new THREE.Vector3(0.3, 0.8, 0.5); // unit vector towards the sun (set by applyEnvironment)
 
 const skyU = { uTop: { value: new THREE.Color("#4f8fdc") }, uHorizon: { value: new THREE.Color("#cfe3f2") }, uBottom: { value: new THREE.Color("#9fb56a") } };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 16), new THREE.ShaderMaterial({
@@ -198,7 +203,7 @@ function currentSeason() {
 }
 
 // rain particles
-const RAIN_N = lite ? 2500 : 6000;
+const RAIN_N = lite ? 2500 : isTouch ? 3500 : 6000;
 const rainGeo = new THREE.BufferGeometry();
 const rainPos = new Float32Array(RAIN_N * 6);
 for (let i = 0; i < RAIN_N; i++) {
@@ -224,6 +229,7 @@ function applyEnvironment() {
   let v = sunVector(pos);
   if (altDeg < -4) v = { x: -0.35, y: 0.8, z: 0.45 };
   else if (v.y < 0.06) v = { x: v.x, y: 0.06, z: v.z };
+  sunDir.set(v.x, v.y, v.z).normalize();
   const tgt = controls.target;
   sun.position.set(tgt.x + v.x * 700, v.y * 700, tgt.z + v.z * 700);
   sun.target.position.copy(tgt);
@@ -240,10 +246,11 @@ function applyEnvironment() {
   skyU.uBottom.value.copy(hor).multiplyScalar(0.8);
   renderer.toneMappingExposure = k.exp;
 
-  // fog
-  if (w === "fog") { scene.fog = new THREE.FogExp2(hor.clone().lerp(new THREE.Color("#c9ced4"), 0.5 * nightBright), 0.0042); }
-  else if (w === "rain") { scene.fog = new THREE.FogExp2(hor.clone().multiplyScalar(0.6 + 0.4 * nightBright), 0.0012); }
-  else { scene.fog = new THREE.Fog(hor, 650, 2200); }
+  // fog: reuse the two fog objects. A new Fog instance makes three.js re-resolve the shader
+  // program of every material on the next frame (a stall every 20 s while the clock is live).
+  if (w === "fog") { fogExp.color.copy(hor).lerp(c1.set("#c9ced4"), 0.5 * nightBright); fogExp.density = 0.0042; scene.fog = fogExp; }
+  else if (w === "rain") { fogExp.color.copy(hor).multiplyScalar(0.6 + 0.4 * nightBright); fogExp.density = 0.0012; scene.fog = fogExp; }
+  else { fogLin.color.copy(hor); scene.fog = fogLin; }
   rain.visible = w === "rain";
 
   // night: windows + lamps
@@ -313,14 +320,18 @@ for (const it of items) {
 const ordered = [...items].sort((a, b) => b.area - a.area);
 const v = new THREE.Vector3();
 const occRay = new THREE.Raycaster();
-function occluded(it) {
-  // At eye level, hide labels whose building is behind another one.
-  const to = it.anchor.clone().sub(camera.position);
+const _to = new THREE.Vector3();
+function occluded(it, now) {
+  // At eye level, hide labels whose building is behind another one. Each check raycasts every
+  // building, so the answer is cached per label for a few frames (labels still track every frame).
+  if (now - (it.occT || 0) < 160) return it.occ;
+  it.occT = now + Math.random() * 40; // stagger so the checks don't all land on one frame
+  const to = _to.copy(it.anchor).sub(camera.position);
   const d = to.length();
   occRay.set(camera.position, to.normalize());
   occRay.far = d - 2;
   const hit = occRay.intersectObjects(world.pickables, true)[0];
-  return !!hit && hit.object.userData.id !== it.id;
+  return (it.occ = !!hit && hit.object.userData.id !== it.id);
 }
 function updateLabels() {
   const W = innerWidth, H = innerHeight;
@@ -328,12 +339,13 @@ function updateLabels() {
   const dark = env.nightF > 0.5;
   const camDist = camera.position.distanceTo(controls.target);
   const list = selected ? [selected, ...ordered.filter((x) => x !== selected)] : ordered;
+  const now = performance.now();
   for (const it of list) {
     const el = it.el;
     const near = walk.active ? camera.position.distanceTo(it.anchor) < 260 : (camDist < 950 || it.area > 2500);
     const show = labelsOn && (activeCat === "all" || it.cat === activeCat || it === selected) && (near || it === selected);
     if (!show) { el.style.display = "none"; continue; }
-    if (walk.active && occluded(it)) { el.style.display = "none"; continue; }
+    if (walk.active && occluded(it, now)) { el.style.display = "none"; continue; }
     v.copy(it.anchor).project(camera);
     if (v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) { el.style.display = "none"; continue; }
     const x = (v.x * 0.5 + 0.5) * W, y = (-v.y * 0.5 + 0.5) * H;
@@ -549,7 +561,6 @@ function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = fals
 function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
 // ---------- walk mode ----------
-const isTouch = matchMedia("(pointer: coarse)").matches;
 function yawToward(dx, dy) { return Math.atan2(-dx, dy); } // data-space direction -> yaw
 function enterWalk(start, yaw) {
   flight = null;
@@ -603,7 +614,7 @@ let gameLoading = null;
 function loadGame() {
   if (!gameLoading) {
     $("btnPlay").textContent = "Loading…";
-    gameLoading = import("./game/index.js?v=1795626584").then((m) => {
+    gameLoading = import("./game/index.js?v=1796153211").then((m) => {
       game = m.createGame({ scene, camera, canvas, walk, world, data: DATA, enterWalk, exitWalk, toast, isTouch, lite });
       return game;
     }).catch((err) => { gameLoading = null; toast("Couldn't load the game. Check your connection."); throw err; })
@@ -626,10 +637,83 @@ addEventListener("resize", () => {
   renderer.setSize(innerWidth, innerHeight); markDirty();
 });
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+// ---------- in-game performance: resolution cap, adaptive resolution, tight shadows ----------
+// The map view renders only on change, but a match renders every frame, so it gets its own budget.
+const GAME_PR = Math.min(window.devicePixelRatio, lite ? 1 : isTouch ? 1.25 : 1.5);
+const MIN_PR = Math.min(GAME_PR, 0.75), PR_STEP = 0.125;
+const SHADOW_SIZE = isTouch ? 1024 : 2048, SHADOW_R = isTouch ? 70 : 120; // half-width (m) of the in-game shadow box
+const perf = { inGame: false, pr: basePR, ema: 1 / 60, low: 0, high: 0, settle: 0, fpsAtDrop: 0, noDrop: false };
+function setPR(pr) {
+  perf.pr = pr;
+  if (Math.abs(pr - renderer.getPixelRatio()) > 0.001) renderer.setPixelRatio(pr); // resizes the drawing buffer
+}
+function setShadowBox(r, size) {
+  sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix();
+  if (sun.shadow.mapSize.x !== size) {
+    sun.shadow.mapSize.set(size, size);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } // reallocated at the new size
+  }
+}
+const _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sc = new THREE.Vector3(), _fwd = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+/** Centre the sun's shadow box on c; with r/size, snap to whole shadow texels so edges don't crawl as you walk. */
+function centerShadow(c, r = 0, size = 0) {
+  _sc.copy(c);
+  if (size) {
+    _sx.crossVectors(UP, sunDir).normalize(); _sy.crossVectors(sunDir, _sx);
+    const texel = (2 * r) / size, a = _sc.dot(_sx), b = _sc.dot(_sy);
+    _sc.addScaledVector(_sx, Math.round(a / texel) * texel - a).addScaledVector(_sy, Math.round(b / texel) * texel - b);
+  }
+  sun.target.position.copy(_sc);
+  sun.position.copy(_sc).addScaledVector(sunDir, 700);
+}
+function enterGamePerf() {
+  Object.assign(perf, { inGame: true, ema: 1 / 60, low: 0, high: 0, settle: 1.5, fpsAtDrop: 0, noDrop: false });
+  setPR(GAME_PR);
+  setShadowBox(SHADOW_R, SHADOW_SIZE);
+  // Compile every shader the match can use now (hidden effect pools, all four view-model guns, the
+  // muzzle-flash light) so the first shot / weapon swap doesn't stall on a shader compile.
+  try { renderer.compile(scene, camera); } catch (err) { console.warn("shader prewarm failed", err); }
+}
+function exitGamePerf() {
+  perf.inGame = false;
+  setPR(basePR);
+  setShadowBox(420, 2048);
+  centerShadow(controls.target);
+  markDirty();
+}
+/** Adaptive resolution: drop the pixel ratio when the frame rate sags, raise it again when there's headroom. */
+function adaptResolution(ms) {
+  if (ms > 250 || document.hidden) return; // tab switch or one-off stall: not representative
+  const s = ms / 1000;
+  perf.ema += (s - perf.ema) * 0.08;
+  const fps = 1 / perf.ema;
+  if (perf.settle > 0) { perf.settle -= s; return; }
+  if (fps < 45) { perf.low += s; perf.high = 0; }
+  else if (fps > 57) { perf.high += s; perf.low = 0; }
+  else { perf.low = Math.max(0, perf.low - s); perf.high = 0; }
+  if (perf.low > 2 && !perf.noDrop && perf.pr > MIN_PR + 0.001) {
+    if (perf.fpsAtDrop && fps < perf.fpsAtDrop * 1.06) {
+      // the last drop bought nothing (CPU-bound, or the browser caps us at 30): undo it and stop
+      perf.noDrop = true; setPR(Math.min(GAME_PR, perf.pr + PR_STEP));
+    } else {
+      perf.fpsAtDrop = fps; setPR(Math.max(MIN_PR, perf.pr - PR_STEP));
+    }
+    perf.low = 0; perf.settle = 1.2;
+  } else if (perf.high > 4 && perf.pr < GAME_PR - 0.001) {
+    setPR(Math.min(GAME_PR, perf.pr + PR_STEP));
+    perf.high = 0; perf.settle = 1.2; perf.fpsAtDrop = 0;
+  }
+}
+
 let last = performance.now(), trafficAcc = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const raw = Math.max(0, now - last); last = now;
+  const dt = Math.min(0.05, raw / 1000);
+  const inGame = game.active;
+  if (inGame !== perf.inGame) inGame ? enterGamePerf() : exitGamePerf();
+  else if (inGame) adaptResolution(raw);
   let moved = false;
   if (walk.active) {
     moved = walk.update(dt);
@@ -656,16 +740,19 @@ function frame(now) {
     rainGeo.attributes.position.needsUpdate = true;
     markDirty();
   }
-  if (moved) {
-    // keep the shadow camera centred on what we're looking at
-    const off = sun.position.clone().sub(sun.target.position);
-    sun.target.position.copy(controls.target);
-    sun.position.copy(controls.target).add(off);
+  if (inGame) {
+    // first person: a small shadow box just ahead of the player (sharper, and far less to draw into it)
+    camera.getWorldDirection(_fwd); _fwd.y = 0;
+    if (_fwd.lengthSq() > 1e-6) _fwd.normalize();
+    _fwd.multiplyScalar(SHADOW_R * 0.45).add(camera.position); _fwd.y = 0;
+    centerShadow(_fwd, SHADOW_R, SHADOW_SIZE);
+  } else if (moved) {
+    centerShadow(controls.target); // keep the shadow camera centred on what we're looking at
   }
-  // cars and people: step at ~30 fps (smooth enough, half the battery of 60)
+  // cars and people: step at ~30 fps (smooth enough, half the battery of 60); 20 fps on phones mid-match
   if (traffic.visible && !document.hidden) {
     trafficAcc += dt;
-    if (trafficAcc >= 1 / 31) {
+    if (trafficAcc >= (inGame && isTouch ? 1 / 20 : 1 / 31)) {
       traffic.update(Math.min(trafficAcc, 0.1), now / 1000, env.nightF || 0);
       trafficAcc = 0;
       dirty = Math.max(dirty, 1);
@@ -674,7 +761,8 @@ function frame(now) {
   sky.position.copy(camera.position);
   if (dirty > 0 || moved) {
     renderer.render(scene, camera);
-    if (labelsDirty || moved) { updateLabels(); labelsDirty = dirty > 1; }
+    // labels are hidden during a match (and in walk mode updateLabels raycasts), so skip them there
+    if ((labelsDirty || moved) && !inGame) { updateLabels(); labelsDirty = dirty > 1; }
     dirty--;
   }
 }
@@ -688,4 +776,4 @@ const q = new URLSearchParams(location.search).get("place");
 if (q && byId.get(q)) setTimeout(() => select(byId.get(q)), 400);
 
 // debugging aid: open with ?debug to poke at the scene from the console
-if (new URLSearchParams(location.search).has("debug")) window.__dit = { get game() { return game; }, traffic, THREE, scene, camera, controls, walk, world };
+if (new URLSearchParams(location.search).has("debug")) window.__dit = { get game() { return game; }, traffic, THREE, scene, camera, controls, walk, world, renderer, perf };

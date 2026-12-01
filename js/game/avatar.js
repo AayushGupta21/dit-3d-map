@@ -20,13 +20,17 @@ function nameSprite(text, color) {
   return s;
 }
 
+// Phones: avatars don't cast shadows (each body part would be another draw call in the shadow pass).
+const SHADOWS = !(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches);
+const BLACK = new THREE.Color(0);
+
 export function makeAvatar({ color, name, skin = "#c08a62" }) {
   const g = new THREE.Group();
   const M = (c, r = 0.8) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
   const shirt = M(color), jeans = M("#2b3445"), skinM = M(skin), shoe = M("#1b1d22"), hair = M("#1b1512");
   const part = (parent, w, h, d, m, x, y, z) => {
     const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-    b.position.set(x, y, z); b.castShadow = true; parent.add(b); return b;
+    b.position.set(x, y, z); b.castShadow = SHADOWS; parent.add(b); return b;
   };
   const pivot = (parent, x, y, z) => { const p = new THREE.Group(); p.position.set(x, y, z); parent.add(p); return p; };
 
@@ -45,7 +49,7 @@ export function makeAvatar({ color, name, skin = "#c08a62" }) {
   const neck = pivot(spine, 0, 0.58, 0);
   part(neck, 0.1, 0.08, 0.1, skinM, 0, 0.03, 0);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 10), skinM);
-  head.position.y = 0.17; head.castShadow = true; neck.add(head);
+  head.position.y = 0.17; head.castShadow = SHADOWS; neck.add(head);
   const hairM = new THREE.Mesh(new THREE.SphereGeometry(0.137, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), hair);
   hairM.position.set(0, 0.185, 0.01); neck.add(hairM);
   const cap = new THREE.Group();
@@ -67,7 +71,7 @@ export function makeAvatar({ color, name, skin = "#c08a62" }) {
   function setWeapon(id) {
     if (gun) gunMount.remove(gun.g);
     gun = buildGun(id);
-    gun.g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    gun.g.traverse((o) => { if (o.isMesh) o.castShadow = SHADOWS; });
     gunMount.add(gun.g);
   }
   setWeapon("rifle");
@@ -85,7 +89,7 @@ export function makeAvatar({ color, name, skin = "#c08a62" }) {
   g.add(hitBody, hitHead);
 
   const st = { phase: 0, flinch: 0, down: 0, crouch: 0, aim: 0, prot: false, t: 0 };
-  const tmp = new THREE.Vector3();
+  const tmp = new THREE.Vector3(), teamColor = new THREE.Color(color);
 
   /** s: { speed, running, crouch, jy, pitch, aiming, down }. Returns true on a footstep. */
   function update(dt, s) {
@@ -125,7 +129,7 @@ export function makeAvatar({ color, name, skin = "#c08a62" }) {
     g.rotation.x = st.down * 1.45;
     g.position.y = st.down * 0.18;
     // spawn-protection shimmer
-    shirt.emissive.set(st.prot ? color : "#000"); shirt.emissiveIntensity = st.prot ? 0.35 + Math.sin(st.t * 12) * 0.25 : 0;
+    shirt.emissive.copy(st.prot ? teamColor : BLACK); shirt.emissiveIntensity = st.prot ? 0.35 + Math.sin(st.t * 12) * 0.25 : 0;
     // hitboxes follow the pose
     const top = hips.position.y + 0.06 + 0.58 * Math.cos(spine.rotation.x);
     hitBody.scale.y = Math.max(0.5, top); hitBody.position.set(0, top / 2, 0);

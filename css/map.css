@@ -167,3 +167,15 @@ body.walking .info { bottom: 24px; left: auto; right: 14px; }
 
 /* ---------- multiplayer (rest of the game UI lives in js/game/hud.js) ---------- */
 .sidebtns .pill.play { background: var(--accent); color: var(--accent-ink); font-weight: 600; border-color: transparent; }
+
+/* While a game is running, only the 3D view, the game HUD and the move joystick stay on screen. */
+body.gaming .title, body.gaming .searchwrap, body.gaming .results, body.gaming .dirpanel, body.gaming .info,
+body.gaming .toolbar, body.gaming .zoombtns, body.gaming .sidebtns, body.gaming .timepanel, body.gaming .hint,
+body.gaming .labels, body.gaming .walkexit, body.gaming .walkhint, body.gaming .crosshair { display: none !important; }
+.joystick { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+body.gaming .joystick { left: calc(24px + env(safe-area-inset-left, 0px)); bottom: calc(24px + env(safe-area-inset-bottom, 0px)); z-index: 5; }
+@media (orientation: landscape) and (max-height: 500px) {
+  body.gaming .joystick { width: 116px; height: 116px; left: calc(16px + env(safe-area-inset-left, 0px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    background: rgba(22, 30, 44, 0.32); }
+  body.gaming .knob { width: 48px; height: 48px; }
+}

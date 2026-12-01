@@ -120,19 +120,29 @@ export function createWalk({ camera, canvas, data, joystickEl, knobEl }) {
   };
   addEventListener("keydown", onKey(true));
   addEventListener("keyup", onKey(false));
-  addEventListener("blur", () => st.keys.clear());
+  // window lost focus / phone tab went to the background: keyup and pointerup never arrive, so let go of everything
+  function releaseAll() {
+    st.keys.clear(); st.look = null; st.jumpReq = false;
+    if (st.joy.id != null || st.joy.x || st.joy.y) { st.joy = { x: 0, y: 0, id: null }; knobEl.style.transform = "translate(-50%, -50%)"; }
+  }
+  addEventListener("blur", releaseAll);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") releaseAll(); });
 
   canvas.addEventListener("pointerdown", (e) => {
     if (!st.active) return;
     st.look = { id: e.pointerId, x: e.clientX, y: e.clientY };
   });
+  function dragLook(dx, dy, touch) {
+    const k = (touch ? 0.006 : 0.0035) * st.lookMul;
+    st.yaw -= dx * k;
+    st.pitch = Math.max(-1.25, Math.min(1.25, st.pitch - dy * k * (st.invertY ? -1 : 1)));
+    st.lockLook = true;
+  }
   addEventListener("pointermove", (e) => {
     if (!st.active || !st.look || e.pointerId !== st.look.id) return;
     const dx = e.clientX - st.look.x, dy = e.clientY - st.look.y;
     st.look.x = e.clientX; st.look.y = e.clientY;
-    const k = (e.pointerType === "touch" ? 0.006 : 0.0035) * st.lookMul;
-    st.yaw -= dx * k;
-    st.pitch = Math.max(-1.25, Math.min(1.25, st.pitch - dy * k * (st.invertY ? -1 : 1)));
+    dragLook(dx, dy, e.pointerType === "touch");
   });
   // mouse-locked look (game mode on desktop): no button needed
   addEventListener("mousemove", (e) => {
@@ -252,6 +262,9 @@ export function createWalk({ camera, canvas, data, joystickEl, knobEl }) {
     /** Kick the view (weapon recoil). */
     addLook(dYaw, dPitch) { st.yaw += dYaw; st.pitch = Math.max(-1.25, Math.min(1.25, st.pitch + dPitch)); },
     jump() { st.jumpReq = true; },
+    /** Turn the view by a pointer drag in pixels (e.g. sliding the thumb on the fire button). */
+    dragLook(dx, dy, touch = true) { if (st.active) dragLook(dx, dy, touch); },
+    releaseAll,
     takeLanding() { const l = st.landed; st.landed = false; return l; },
     get game() { return st.game; }, set game(v) { st.game = v; },
     /** Indoor room the walker is in (null outdoors). Its floor height lifts the camera. */
@@ -268,7 +281,8 @@ export function createWalk({ camera, canvas, data, joystickEl, knobEl }) {
     set lookMul(v) { st.lookMul = v; },
     set invertY(v) { st.invertY = v; },
     get frozen() { return st.frozen; },
-    set frozen(v) { st.frozen = v; if (v) st.keys.clear(); },
+    // held keys stay held while frozen (dead / blindfolded), so W still works right after a respawn
+    set frozen(v) { st.frozen = v; if (v) st.jumpReq = false; },
     get active() { return st.active; },
     get pos() { return st.pos; },
     get yaw() { return st.yaw; },

@@ -40,7 +40,7 @@ export function createFX(scene, { lite = false } = {}) {
   const tracers = Array.from({ length: 36 }, () => {
     const m = new THREE.Mesh(tGeo, new THREE.MeshBasicMaterial({ color: "#ffd27a", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     m.visible = false; m.frustumCulled = false; scene.add(m);
-    return { m, life: 0 };
+    return { m, life: 0, max: 1 };
   });
   let tIdx = 0;
   function tracer(a, b) {
@@ -49,8 +49,7 @@ export function createFX(scene, { lite = false } = {}) {
     if (len < 0.5) return;
     t.m.position.copy(a); t.m.lookAt(b);
     t.m.scale.set(0.03, 0.03, len);
-    t.m.visible = true; t.life = 0.07 + Math.min(0.06, len / 2500);
-    t.max = t.life;
+    t.m.visible = true; t.life = t.max = 0.07 + Math.min(0.06, len / 2500);
   }
 
   // ---- sparks (one Points cloud) ----
@@ -142,7 +141,11 @@ export function createFX(scene, { lite = false } = {}) {
     return { s, life: 0 };
   });
   let fIdx = 0;
-  const light = lite ? null : new THREE.PointLight("#ffc070", 0, 9, 2);
+  // One muzzle light, added once and never hidden: it only ever goes to intensity 0. Adding,
+  // removing or hiding a light changes the light count, which recompiles every lit shader.
+  // Phones skip it: a point light adds a per-pixel lighting loop to every lit material on screen.
+  const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  const light = lite || coarse ? null : new THREE.PointLight("#ffc070", 0, 9, 2);
   if (light) scene.add(light);
   let lightLife = 0;
   /** big: own gun (bigger sprite + light), otherwise a remote shot. */

@@ -103,7 +103,7 @@ export function createViewModel(camera, sleeve = "#3b4a63") {
   });
   // keep the gun drawn on top of the world without clipping into walls
   for (const m of guns) m.g.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.material.depthTest = false; o.material.depthWrite = false; } });
-  const HIP = new THREE.Vector3(0.24, -0.27, -0.72), ADS = new THREE.Vector3(0, -0.07, -0.55);
+  const HIP = new THREE.Vector3(0.24, -0.27, -0.72), ADS = new THREE.Vector3(0, -0.07, -0.55), p = new THREE.Vector3();
   const v = { cur: 0, ads: 0, bob: 0, sway: new THREE.Vector2(), kick: 0, kickRot: 0, reload: 0, reloadDur: 1, swap: 0, visible: true };
 
   function set(i) { v.cur = i; guns.forEach((m, k) => (m.g.visible = k === i && v.visible)); }
@@ -125,7 +125,7 @@ export function createViewModel(camera, sleeve = "#3b4a63") {
     v.swap = Math.max(0, v.swap - dt);
     const rp = v.reload > 0 ? Math.sin(Math.PI * (1 - v.reload / v.reloadDur)) : 0;
     const sp = v.swap > 0 ? Math.sin(Math.PI * (v.swap / 0.35)) : 0;
-    const p = HIP.clone().lerp(ADS, v.ads);
+    p.copy(HIP).lerp(ADS, v.ads); // scratch vector: no allocation per frame
     p.x += Math.cos(v.bob * 0.5) * bobAmt + v.sway.x * (1 - v.ads * 0.7);
     p.y += -Math.abs(Math.sin(v.bob * 0.5)) * bobAmt + v.sway.y * (1 - v.ads * 0.7) - rp * 0.25 - sp * 0.4 - (s.crouch ? 0.005 : 0);
     p.z += v.kick * 0.1 * (1 - v.ads * 0.4);
@@ -138,7 +138,10 @@ export function createViewModel(camera, sleeve = "#3b4a63") {
     get muzzle() { return guns[v.cur].muzzle; },
     get eject() { return guns[v.cur].eject; },
     get adsAmount() { return v.ads; },
-    set visible(b) { v.visible = b; guns.forEach((m, k) => (m.g.visible = b && k === v.cur)); },
+    set visible(b) { // assigned every frame by the game loop
+      if (b === v.visible) return;
+      v.visible = b; for (let k = 0; k < guns.length; k++) guns[k].g.visible = b && k === v.cur;
+    },
     dispose() { camera.remove(root); },
   };
 }

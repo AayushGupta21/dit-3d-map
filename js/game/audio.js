@@ -29,8 +29,9 @@ export function createAudio({ isTouch = false } = {}) {
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    // synthetic room/outdoor reverb: decaying stereo noise
-    const len = Math.floor(ctx.sampleRate * 1.8), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    // synthetic room/outdoor reverb: decaying stereo noise (shorter on phones: convolution cost
+    // on the audio thread scales with the impulse length)
+    const len = Math.floor(ctx.sampleRate * (isTouch ? 1.0 : 1.8)), ir = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let c = 0; c < 2; c++) {
       const ch = ir.getChannelData(c);
       for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
@@ -50,16 +51,22 @@ export function createAudio({ isTouch = false } = {}) {
 
   // ---------- routing ----------
   const listener = { x: 0, y: 0, z: 0 };
+  const lastL = { x: NaN, y: 0, z: 0, fx: 0, fy: 0, fz: 0 };
   function setListener(cam) {
     if (!ctx) return;
     const L = ctx.listener, p = cam.position;
     const f = cam.getWorldDirection(cam.userData._fwd || (cam.userData._fwd = p.clone()));
     listener.x = p.x; listener.y = p.y; listener.z = p.z;
+    // called every frame: only queue new automation when the listener actually moved or turned,
+    // otherwise each param's event timeline keeps growing while you stand still
+    if (Math.abs(p.x - lastL.x) + Math.abs(p.y - lastL.y) + Math.abs(p.z - lastL.z) < 0.01 &&
+      Math.abs(f.x - lastL.fx) + Math.abs(f.y - lastL.fy) + Math.abs(f.z - lastL.fz) < 0.002) return;
+    lastL.x = p.x; lastL.y = p.y; lastL.z = p.z; lastL.fx = f.x; lastL.fy = f.y; lastL.fz = f.z;
     if (L.positionX) {
       const t = ctx.currentTime;
       L.positionX.setTargetAtTime(p.x, t, 0.02); L.positionY.setTargetAtTime(p.y, t, 0.02); L.positionZ.setTargetAtTime(p.z, t, 0.02);
       L.forwardX.setTargetAtTime(f.x, t, 0.02); L.forwardY.setTargetAtTime(f.y, t, 0.02); L.forwardZ.setTargetAtTime(f.z, t, 0.02);
-      L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0;
+      if (L.upY.value !== 1) { L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0; }
     } else {
       L.setPosition(p.x, p.y, p.z);
       L.setOrientation(f.x, f.y, f.z, 0, 1, 0);
