@@ -162,14 +162,14 @@ export function createTraffic(scene, data, { lite = false, shadows = true } = {}
       for (let x = Math.min(...xs) + 3; x + 2.6 < Math.max(...xs) - 3; x += 2.6) {
         const cx = x + 1.3;
         if (![[x, y - 2], [x + 2.6, y - 2], [x, y + 2], [x + 2.6, y + 2]].every((q) => pointIn(q, f.pts))) continue;
-        if (R() < 0.3 || nearRoad(cx, y - 1.8) || nearRoad(cx, y + 1.8) || nearRoad(cx, y)) continue;
+        if (R() < 0.6 || nearRoad(cx, y - 1.8) || nearRoad(cx, y + 1.8) || nearRoad(cx, y)) continue;
         parked.push({ x: cx + (R() - 0.5) * 0.25, y: y + (R() - 0.5) * 0.4, yaw: (R() < 0.5 ? 1 : -1) * Math.PI / 2 + (R() - 0.5) * 0.06 });
       }
     }
   }
 
   const carNet = buildNet(data.roads, (r) => r.w >= 4, inExt);
-  const nCars = lite ? 10 : 26;
+  const nCars = lite ? 5 : 10; // a calm campus: a few cars on the move
   const moving = [];
   const carEdges = [];
   for (let i = 0; i < carNet.length; i++) for (const e of carNet[i].nb) if (i < e.i) carEdges.push([i, e.i, e]);
@@ -208,7 +208,7 @@ export function createTraffic(scene, data, { lite = false, shadows = true } = {}
   for (let i = 0; i < pedNet.length; i++) for (const e of pedNet[i].nb) if (i < e.i) pedEdges.push([i, e.i, e]);
   const pLen = (a, b) => Math.hypot(pedNet[b].p[0] - pedNet[a].p[0], pedNet[b].p[1] - pedNet[a].p[1]);
   const walkers = [];
-  const nWalk = lite ? 40 : 110;
+  const nWalk = lite ? 25 : 60;
   if (pedEdges.length) {
     const wts = pedEdges.map(([a, b, e]) => pLen(a, b) * (e.w <= 2.5 ? 2.5 : 1));
     const tot = wts.reduce((s, w) => s + w, 0);
@@ -236,7 +236,7 @@ export function createTraffic(scene, data, { lite = false, shadows = true } = {}
         } else { const a = R() * 6.28, r = R() * s.r; gx = s.c[0] + Math.cos(a) * r; gy = s.c[1] + Math.sin(a) * r; }
       } while (s.pts && !pointIn([gx, gy], s.pts) && ++tries < 30);
       const m = 2 + Math.floor(R() * 3);
-      for (let k = 0; k < m && idle.length < (lite ? 20 : 60); k++) {
+      for (let k = 0; k < m && idle.length < (lite ? 12 : 30); k++) {
         const a = (k / m) * 6.28 + R() * 0.5, rr = 0.7 + R() * 0.3;
         const x = gx + Math.cos(a) * rr, y = gy + Math.sin(a) * rr;
         idle.push({ x, y, yaw: Math.atan2(gy - y, gx - x), phase: R() * 6.28 });

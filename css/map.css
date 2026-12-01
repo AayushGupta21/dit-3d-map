@@ -64,10 +64,11 @@ a.pill { color: inherit; }
 
 .labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 .lbl { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); pointer-events: auto; cursor: pointer;
-  display: flex; align-items: center; gap: 6px; padding: 5px 11px 5px 8px; border-radius: 999px;
-  background: rgba(250, 250, 248, 0.94); color: #1d2430; font-size: 13px; font-weight: 600; white-space: nowrap;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18); transition: opacity 0.15s; will-change: transform; }
-.lbl::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 2px; height: 6px; background: rgba(250, 250, 248, 0.9); transform: translateX(-50%); }
+  display: flex; align-items: center; gap: 5px; padding: 3px 9px 3px 6px; border-radius: 999px;
+  background: rgba(250, 250, 248, 0.86); color: #1d2430; font-size: 11.5px; font-weight: 600; white-space: nowrap; letter-spacing: 0.01em;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14); transition: opacity 0.15s; will-change: transform; backdrop-filter: blur(4px); }
+.lbl .cdot { width: 7px; height: 7px; margin-right: 0; }
+.lbl::after { content: ""; position: absolute; left: 50%; bottom: -4px; width: 1.5px; height: 4px; background: rgba(250, 250, 248, 0.8); transform: translateX(-50%); }
 .lbl.dark { background: rgba(22, 30, 44, 0.88); color: var(--fg); border: 1px solid var(--line); }
 .lbl.dark::after { background: rgba(22, 30, 44, 0.88); }
 .lbl.sel { outline: 2px solid var(--accent); }
@@ -159,7 +160,8 @@ body.walking .info { bottom: 24px; left: auto; right: 14px; }
   .timepill { height: 48px; font-size: 16px; padding: 0 14px; }
   .iconbtn.round { width: 48px; height: 48px; }
   .sidebtns { flex-direction: column; right: 12px; bottom: 76px; }
-  .zoombtns { right: 12px; bottom: 280px; } /* above the stacked Play / 2D / Photo / Lock pills */
+  .zoombtns { right: 12px; bottom: 190px; } /* above the Play / ⋯ buttons */
+  .morewrap .iconbtn.round { width: 42px; height: 42px; }
   .sidebtns .pill { height: 42px; }
   .timepanel { bottom: 76px; }
   .hint { bottom: 140px; white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 24px); }
@@ -179,3 +181,17 @@ body.gaming .joystick { left: calc(24px + env(safe-area-inset-left, 0px)); botto
     background: rgba(22, 30, 44, 0.32); }
   body.gaming .knob { width: 48px; height: 48px; }
 }
+
+/* ---------- minimal map screen ---------- */
+/* category chips only while searching or filtering */
+.chips { display: none; }
+.searchwrap:focus-within .chips, body.filtering .chips { display: flex; }
+/* Play stays; the rest lives behind ⋯ */
+.sidebtns { align-items: center; }
+.morewrap { position: relative; }
+.morewrap .iconbtn.round { width: 46px; height: 46px; font-size: 22px; line-height: 1; }
+.moremenu { position: absolute; right: calc(100% + 8px); bottom: 0; display: flex; flex-direction: column; gap: 8px; }
+.moremenu[hidden] { display: none; }
+.moremenu .pill { white-space: nowrap; }
+/* phones: pinch replaces the + / − buttons; the compass stays */
+@media (pointer: coarse) { #btnZoomIn, #btnZoomOut { display: none; } }

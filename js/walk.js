@@ -139,7 +139,9 @@ export function createWalk({ camera, canvas, data, joystickEl, knobEl }) {
   function dragLook(dx, dy, touch) {
     const k = (touch ? 0.006 : 0.0035) * st.lookMul;
     st.yaw -= dx * k;
-    st.pitch = Math.max(-1.25, Math.min(1.25, st.pitch - dy * k * (st.invertY ? -1 : 1)));
+    // touch: drag the view like a camera on phones (finger down = look up); the game's "Invert look" flips it
+    const vy = (touch ? -1 : 1) * (st.invertY ? -1 : 1);
+    st.pitch = Math.max(-1.25, Math.min(1.25, st.pitch - dy * k * vy));
     st.lockLook = true;
   }
   addEventListener("pointermove", (e) => {

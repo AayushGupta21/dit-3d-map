@@ -1,11 +1,11 @@
 import * as THREE from "three";
-import { buildWorld, buildingHeight, ribbon, toV3 } from "./world.js?v=1796158332";
-import { sunPosition, sunVector, istMinutes, istDateAt, istMonth, sunTimes, fmtTime } from "./sun.js?v=1796158332";
-import { buildGraph, route } from "./routing.js?v=1796158332";
-import { openGMap } from "./gmap.js?v=1796158332";
-import { createWalk } from "./walk.js?v=1796158332";
-import { createMapNav, createCompass, boundsFromExtent } from "./mapnav.js?v=1796158332";
-import { createTraffic } from "./traffic.js?v=1796158332";
+import { buildWorld, buildingHeight, ribbon, toV3 } from "./world.js?v=1796159097";
+import { sunPosition, sunVector, istMinutes, istDateAt, istMonth, sunTimes, fmtTime } from "./sun.js?v=1796159097";
+import { buildGraph, route } from "./routing.js?v=1796159097";
+import { openGMap } from "./gmap.js?v=1796159097";
+import { createWalk } from "./walk.js?v=1796159097";
+import { createMapNav, createCompass, boundsFromExtent } from "./mapnav.js?v=1796159097";
+import { createTraffic } from "./traffic.js?v=1796159097";
 
 const DATA = window.CAMPUS_DATA;
 const BOOT = { t0: performance.now() }; // load timings (ms since this module started), shown in window.__dit.boot
@@ -268,7 +268,10 @@ let labelsOn = true, activeCat = "all", selected = null;
 for (const it of items) {
   const el = document.createElement("div");
   el.className = "lbl";
-  el.innerHTML = `<span class="cdot" style="background:${(CATS[it.cat] || CATS.other).color}"></span>${esc(it.name)}`;
+  // short map name: "Bhabha Hostel – Block C" → "Bhabha Hostel C", "VASTU – Faculty of Architecture" → "VASTU"
+  it.short = it.name.replace(/\s*\(.*?\)/g, "").replace(/ – Block /, " ").replace(/ – .*$/, "").replace(/ Block$/, "").trim() || it.name;
+  el.innerHTML = `<span class="cdot" style="background:${(CATS[it.cat] || CATS.other).color}"></span>${esc(it.short)}`;
+  el.title = it.name;
   el.addEventListener("click", (e) => { e.stopPropagation(); select(it); });
   labelsEl.append(el);
   it.el = el;
@@ -313,19 +316,25 @@ function updateLabels() {
   const now = performance.now();
   occBudget = 6;
   shownLabels.length = 0;
+  // minimal: only a handful of the biggest places, more as you zoom in; small places only up close
+  const maxN = walk.active ? 5 : camDist > 700 ? 6 : camDist > 380 ? 9 : camDist > 200 ? 13 : 18;
+  const filtered = activeCat !== "all";
+  let count = 0;
   for (const it of list) {
     const el = it.el;
-    const near = walk.active ? camera.position.distanceTo(it.anchor) < 260 : (camDist < 950 || it.area > 2500);
-    const show = labelsOn && (activeCat === "all" || it.cat === activeCat || it === selected) && (near || it === selected);
+    const major = it.kind === "building" || (it.kind === "feature" && it.area > 1500);
+    const near = walk.active ? camera.position.distanceTo(it.anchor) < 160 : (major ? camDist < 950 || it.area > 2500 : camDist < 230);
+    const show = labelsOn && (count < maxN + (filtered ? 4 : 0) || it === selected) && (!filtered || it.cat === activeCat || it === selected) && (near || it === selected);
     if (!show) { showLabel(it, false); continue; }
     v.copy(it.anchor).project(camera);
     if (v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) { showLabel(it, false); continue; }
     if (walk.active && occluded(it, now)) { showLabel(it, false); continue; }
     const x = (v.x * 0.5 + 0.5) * W, y = (-v.y * 0.5 + 0.5) * H;
-    const w = it.name.length * 7.4 + 34, h = 28;
+    const w = it.short.length * 6.6 + 40, h = 34; // label size plus breathing room, so labels never crowd
     const x0 = x - w / 2, y0 = y - h - 6, x1 = x + w / 2, y1 = y;
     if (it !== selected && placed.some((p) => x0 < p[2] && x1 > p[0] && y0 < p[3] && y1 > p[1])) { showLabel(it, false); continue; }
     placed.push([x0, y0, x1, y1]);
+    count++;
     shownLabels.push(it);
     showLabel(it, true);
     placeLabel(it, x, y);
@@ -352,7 +361,7 @@ for (const [k, label] of chipDefs) {
   const b = document.createElement("button");
   b.className = "pill" + (k === "all" ? " on" : "");
   b.innerHTML = k === "all" ? label : `<span class="cdot" style="background:${CATS[k].color}"></span>${label}`;
-  b.onclick = () => { activeCat = k; chips.querySelectorAll(".pill").forEach((x) => x.classList.toggle("on", x === b)); markDirty(); runSearch(); };
+  b.onclick = () => { activeCat = k; document.body.classList.toggle("filtering", k !== "all"); chips.querySelectorAll(".pill").forEach((x) => x.classList.toggle("on", x === b)); markDirty(); runSearch(); };
   chips.append(b);
 }
 
@@ -527,8 +536,12 @@ $("about").addEventListener("click", (e) => { if (e.target.id === "about") $("ab
 $("attrib").textContent = DATA.attribution;
 
 function hideHint() { const h = $("hint"); if (h.style.opacity !== "0") { h.style.opacity = "0"; setTimeout(() => (h.hidden = true), 700); } }
-if (matchMedia("(pointer: coarse)").matches) $("hint").textContent = "Drag to move · pinch to zoom · twist to rotate · two fingers up/down to tilt · double-tap to zoom in";
-setTimeout(hideHint, 9000);
+// the gesture hint shows once (first visit), briefly
+if (matchMedia("(pointer: coarse)").matches) $("hint").textContent = "Drag to move · pinch to zoom · twist or two-finger drag to rotate and tilt";
+if (store.get("hinted", false)) { $("hint").hidden = true; $("hint").style.opacity = "0"; } else { store.set("hinted", true); setTimeout(hideHint, 6000); }
+// ⋯ menu: 2D map, Photo 3D, Lock angle
+$("btnMore").onclick = (e) => { e.stopPropagation(); const m = $("moreMenu"); m.hidden = !m.hidden; $("btnMore").setAttribute("aria-expanded", String(!m.hidden)); };
+addEventListener("pointerdown", (e) => { if (!$("moreMenu").hidden && !e.target.closest?.(".morewrap")) { $("moreMenu").hidden = true; $("btnMore").setAttribute("aria-expanded", "false"); } });
 let toastT;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3500); }
 function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
@@ -587,7 +600,7 @@ let gameLoading = null;
 function loadGame() {
   if (!gameLoading) {
     $("btnPlay").textContent = "Loading…";
-    gameLoading = import("./game/index.js?v=1796158332").then((m) => {
+    gameLoading = import("./game/index.js?v=1796159097").then((m) => {
       game = m.createGame({ scene, camera, canvas, walk, world, data: DATA, enterWalk, exitWalk, toast, isTouch, lite });
       return game;
     }).catch((err) => { gameLoading = null; toast("Couldn't load the game. Check your connection."); throw err; })
