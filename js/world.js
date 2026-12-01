@@ -2,7 +2,8 @@
 // Scene space: x = east (m), y = up (m), z = south (m). Data space: [x east, y north].
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { makeFacade, makeGlow, STYLES, BAY, FLOOR, TILE_BAYS, TILE_FLOORS } from "./textures.js?v=1796154327";
+import { makeFacade, makeGlow, makeRoofTexture, makeTileTexture, makeGrainTexture, STYLES, FLOOR } from "./textures.js?v=1796154327";
+import { buildingDetail, facadeWalls } from "./buildingdetail.js?v=1796154327";
 
 export const toV3 = (p, h = 0) => new THREE.Vector3(p[0], h, -p[1]);
 
@@ -21,59 +22,6 @@ function flatPoly(pts, h) {
   const g = new THREE.ShapeGeometry(shapeFrom(pts));
   g.rotateX(-Math.PI / 2);
   g.translate(0, h, 0);
-  return g;
-}
-
-/** Outer walls with UVs in metres so window bays line up across the whole facade. */
-function wallGeometry(pts, h0, h1) {
-  const pos = [], uv = [], idx = [];
-  let u = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i], b = pts[(i + 1) % pts.length];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (len < 0.01) continue;
-    const base = pos.length / 3;
-    pos.push(a[0], h0, -a[1], b[0], h0, -b[1], b[0], h1, -b[1], a[0], h1, -a[1]);
-    const u0 = u / (BAY * TILE_BAYS), u1 = (u + len) / (BAY * TILE_BAYS);
-    const v0 = h0 / (FLOOR * TILE_FLOORS), v1 = h1 / (FLOOR * TILE_FLOORS);
-    uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    u += Math.round(len / BAY) * BAY || len; // snap so bays restart cleanly at corners
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g.toNonIndexed();
-}
-
-/** Hipped roof for 4-cornered buildings. */
-function hipRoof(pts, h, pitch = 0.32) {
-  const [A, B, C, D] = pts.map((p) => new THREE.Vector2(p[0], p[1]));
-  const ab = A.distanceTo(B), bc = B.distanceTo(C);
-  const long = ab >= bc;
-  const len = long ? (ab + C.distanceTo(D)) / 2 : (bc + D.distanceTo(A)) / 2;
-  const wid = long ? (bc + D.distanceTo(A)) / 2 : (ab + C.distanceTo(D)) / 2;
-  const ctr = A.clone().add(B).add(C).add(D).multiplyScalar(0.25);
-  const axis = (long ? B.clone().sub(A).add(C.clone().sub(D)) : C.clone().sub(B).add(D.clone().sub(A))).normalize();
-  const half = Math.max(0, len / 2 - wid / 2);
-  const R1 = ctr.clone().addScaledVector(axis, -half), R2 = ctr.clone().addScaledVector(axis, half);
-  const top = h + wid * pitch;
-  const v = (p, y) => [p.x, y, -p.y];
-  // pick which ridge end is nearer each corner
-  const near = (P) => (P.distanceTo(R1) < P.distanceTo(R2) ? R1 : R2);
-  const tris = [];
-  const corners = [A, B, C, D];
-  for (let i = 0; i < 4; i++) {
-    const P = corners[i], Q = corners[(i + 1) % 4];
-    const rp = near(P), rq = near(Q);
-    if (rp === rq) tris.push(v(P, h), v(Q, h), v(rp, top));
-    else { tris.push(v(P, h), v(Q, h), v(rq, top)); tris.push(v(P, h), v(rq, top), v(rp, top)); }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(tris.flat(), 3));
-  g.computeVertexNormals();
   return g;
 }
 
@@ -301,76 +249,99 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
   if (data.boundary && data.boundary.length > 2) buildWalls(scene, data.boundary, data.roads, (data.connectors || []).filter((c) => c.type === "gate"));
 
   // ---- buildings ----
+  // Facade materials: colour + night-glow (alpha = glass mask) + normal map per style. The shader adds a
+  // contact-shadow band at the foot of the walls, glossy glass and a sky reflection taken from the fog colour
+  // (main.js keeps the fog at the horizon colour, so reflections follow the time of day).
+  const facadeOBC = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vHgt;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvHgt = position.y;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vHgt;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= mix(vec3(0.5, 0.47, 0.44), vec3(1.0), smoothstep(0.0, 2.6, vHgt));")
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = roughness;\nfloat glassM = texture2D(emissiveMap, vEmissiveMapUv).a;\nroughnessFactor = mix(roughnessFactor, 0.12, glassM);")
+      .replace("#include <opaque_fragment>", `#ifdef USE_FOG
+        {
+          vec3 vd = normalize(vViewPosition);
+          vec3 rw = inverseTransformDirection(reflect(-vd, normal), viewMatrix);
+          float fres = pow(1.0 - clamp(dot(vd, normal), 0.0, 1.0), 3.0);
+          vec3 skyR = mix(fogColor, fogColor * vec3(0.62, 0.78, 1.08), smoothstep(0.0, 0.7, rw.y));
+          vec3 refl = mix(fogColor * vec3(0.42, 0.4, 0.36), skyR, smoothstep(-0.12, 0.06, rw.y));
+          outgoingLight += refl * glassM * (0.1 + 0.55 * fres);
+        }
+        #endif
+        #include <opaque_fragment>`);
+  };
+  // Detail meshes carry a per-vertex fx = (shine, glow): glossy metal/glass bits and lamps that light up at night.
+  const detailOBC = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec2 fx;\nvarying vec2 vFx;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFx = fx;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vFx;")
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(roughness, 0.25, vFx.x);")
+      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = mix(metalness, 0.4, vFx.x);")
+      .replace("vec3 totalEmissiveRadiance = emissive;", "vec3 totalEmissiveRadiance = emissive * vFx.y;");
+  };
+  const usedStyles = new Set(data.buildings.map((b) => (STYLES[b.style] ? b.style : "concrete")));
+  if (data.context && data.context.length) usedStyles.add("house");
   const facades = {};
-  for (const name of Object.keys(STYLES)) {
-    const f = makeFacade(name, anisotropy);
+  for (const name of usedStyles) {
+    const f = makeFacade(name, anisotropy, lite);
     const mat = new THREE.MeshStandardMaterial({
       map: f.map, emissiveMap: f.emissiveMap, emissive: new THREE.Color("#ffffff"), emissiveIntensity: 0,
-      roughness: 0.85, metalness: 0.02,
+      normalMap: f.normalMap, normalScale: new THREE.Vector2(0.9, 0.9),
+      roughness: 0.9, metalness: 0.02, vertexColors: true,
     });
+    mat.onBeforeCompile = facadeOBC;
     facades[name] = mat;
     handles.facadeMats.push(mat);
   }
-  const roofMats = {};
-  const roofMat = (color) => (roofMats[color] ||= new THREE.MeshStandardMaterial({ color, roughness: 0.9 }));
-  const detailMat = new THREE.MeshStandardMaterial({ color: "#a9adb3", roughness: 0.8 });
-  const solarMat = new THREE.MeshStandardMaterial({ color: "#2b3d5c", roughness: 0.35, metalness: 0.3 });
-  const parapetMat = new THREE.MeshStandardMaterial({ color: "#eeeae2", roughness: 0.9 });
+  const detailMat = new THREE.MeshStandardMaterial({ map: makeGrainTexture(lite), vertexColors: true, roughness: 0.88, metalness: 0, emissive: new THREE.Color("#ffd9a0"), emissiveIntensity: 0 });
+  detailMat.onBeforeCompile = detailOBC;
+  handles.facadeMats.push(detailMat); // main.js drives emissiveIntensity at night -> porch / corridor / stair lights
+  const roofMat = lite ? null : new THREE.MeshStandardMaterial({ map: makeRoofTexture(anisotropy, lite), vertexColors: true, roughness: 0.92, metalness: 0 });
+  const tileMat = lite ? null : new THREE.MeshStandardMaterial({ map: makeTileTexture(anisotropy, lite), vertexColors: true, roughness: 0.75, metalness: 0 });
+  if (roofMat) roofMat.onBeforeCompile = tileMat.onBeforeCompile = detailOBC;
+  const roadLines = data.roads.filter((r) => r.w > 2.5 && r.pts.length > 1).map((r) => r.pts);
+  const porticos = (data.connectors || []).filter((c) => c.type === "portico").map((c) => [(c.pts[0][0] + c.pts[c.pts.length - 1][0]) / 2, (c.pts[0][1] + c.pts[c.pts.length - 1][1]) / 2]);
+  const hashId = (s) => [...s].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
 
   for (const b of data.buildings) {
     const h = buildingHeight(b);
-    const st = STYLES[b.style] || STYLES.concrete;
+    const styleName = STYLES[b.style] ? b.style : "concrete";
+    const st = STYLES[styleName];
     const group = new THREE.Group();
     group.userData = { kind: "building", id: b.id };
+    const rnd = seeded(hashId(b.id));
 
-    const walls = new THREE.Mesh(wallGeometry(b.pts, 0, h), facades[b.style] || facades.concrete);
+    const tint = new THREE.Color(1, 1, 1).multiplyScalar(0.94 + rnd() * 0.08);
+    const walls = new THREE.Mesh(facadeWalls(b.pts, 0, h, { uOff: (rnd() * 8) | 0, vOff: (rnd() * 8) | 0, tint }), facades[styleName]);
     walls.castShadow = walls.receiveShadow = true;
     group.add(walls);
 
-    const pitched = b.roof === "red" && b.pts.length === 4;
-    if (pitched) {
-      const roof = new THREE.Mesh(hipRoof(b.pts, h), roofMat("#a8472f"));
-      roof.castShadow = roof.receiveShadow = true;
-      group.add(roof);
-    } else {
-      const roof = new THREE.Mesh(flatPoly(b.pts, h), roofMat(b.roof === "red" ? "#a8472f" : st.roof));
-      roof.castShadow = roof.receiveShadow = true;
-      group.add(roof);
-      // parapet: a thin light rim on the roof edge
-      const rim = new THREE.Mesh(wallGeometry(b.pts, h, h + 0.7), parapetMat);
-      rim.castShadow = true;
-      group.add(rim);
-      // rooftop details: water tanks / AC units, solar panels on modern blocks
-      const rnd = seeded(b.id.split("").reduce((s, ch) => s * 31 + ch.charCodeAt(0), 7));
-      const [ccx, ccy] = b.c;
-      const n = 2 + Math.floor(rnd() * 3);
-      for (let i = 0; i < n; i++) {
-        const px = ccx + (rnd() - 0.5) * 8, py = ccy + (rnd() - 0.5) * 8;
-        const s = 1.2 + rnd() * 1.6;
-        const box = new THREE.Mesh(new THREE.BoxGeometry(s, 1.1 + rnd(), s), detailMat);
-        box.position.set(px, h + 0.6, -py);
-        box.castShadow = true;
-        group.add(box);
-      }
-      if (b.solar || b.style === "modern") {
-        for (let i = 0; i < 4; i++) {
-          const p = new THREE.Mesh(new THREE.BoxGeometry(5, 0.15, 2.2), solarMat);
-          p.position.set(ccx + (i % 2 ? 4 : -4), h + 0.5, -(ccy + (i < 2 ? 4 : -4)));
-          p.rotation.x = -0.25;
-          group.add(p);
-        }
-      }
+    const det = buildingDetail(b, h, st, { lite, rnd, roads: roadLines, porticos });
+    const dm = new THREE.Mesh(det.detail, detailMat);
+    dm.castShadow = dm.receiveShadow = true;
+    group.add(dm);
+    if (det.roof) {
+      const rm = new THREE.Mesh(det.roof, det.roofKind === "tile" ? tileMat : roofMat);
+      rm.castShadow = rm.receiveShadow = true;
+      group.add(rm);
     }
-    if (b.id === "AUD" || /rooftop/i.test(b.name)) { // rooftop cafe: a few umbrellas
+    if (b.id === "AUD" || /rooftop/i.test(b.name)) { // rooftop cafe: a few umbrellas (one merged mesh)
       const [ccx, ccy] = b.c;
-      const umbMat = new THREE.MeshStandardMaterial({ color: "#d9483b", roughness: 0.8 });
+      const geos = [];
       for (let i = 0; i < 5; i++) {
         const a = (i / 5) * Math.PI * 2, r = 7;
-        const u = new THREE.Mesh(new THREE.ConeGeometry(1.6, 0.8, 8), umbMat);
-        u.position.set(ccx + Math.cos(a) * r, h + 2.6, -(ccy + Math.sin(a) * r));
-        u.castShadow = true;
-        group.add(u);
+        const x = ccx + Math.cos(a) * r, z = -(ccy + Math.sin(a) * r);
+        const cone = new THREE.ConeGeometry(1.6, 0.8, 8); cone.translate(x, h + 2.6, z);
+        const pole = new THREE.CylinderGeometry(0.05, 0.05, 2.4, 5); pole.translate(x, h + 1.2, z);
+        geos.push(cone.toNonIndexed(), pole.toNonIndexed());
       }
+      const u = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ color: "#d9483b", roughness: 0.8 }));
+      u.castShadow = true;
+      group.add(u);
     }
     group.traverse((o) => { if (o.isMesh) o.userData = { kind: "building", id: b.id }; });
     scene.add(group);
@@ -380,14 +351,17 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
 
   // ---- surrounding houses detected from imagery (merged, not clickable) ----
   if (data.context && data.context.length) {
-    const wallGeos = [], roofGeos = [];
+    const wallGeos = [], roofGeos = [], tanks = [];
     const col = new THREE.Color();
+    const hrnd = seeded(77);
+    const paints = ["#ffffff", "#f7e6c4", "#f2d6cc", "#e5eedb", "#f8efcf", "#e4e8ef", "#f4d7b8", "#ffffff"];
     for (const [cx, cy, w, d, ang, levels, roofHex] of data.context) {
       const ca = Math.cos(ang), sa = Math.sin(ang);
       const corner = (u, v) => [cx + u * ca - v * sa, cy + u * sa + v * ca];
       const pts = [corner(-w / 2, -d / 2), corner(w / 2, -d / 2), corner(w / 2, d / 2), corner(-w / 2, d / 2)];
       const h = levels * FLOOR * 0.92;
-      wallGeos.push(wallGeometry(pts, 0, h));
+      const tint = new THREE.Color(paints[(hrnd() * paints.length) | 0]).multiplyScalar(0.92 + hrnd() * 0.08);
+      wallGeos.push(facadeWalls(pts, 0, h, { uOff: (hrnd() * 8) | 0, vOff: (hrnd() * 8) | 0, tint }));
       const roof = flatPoly(pts, h).toNonIndexed();
       col.set(roofHex);
       const n = roof.attributes.position.count;
@@ -396,12 +370,21 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
       roof.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
       roof.deleteAttribute("uv");
       roofGeos.push(roof);
+      if (w > 4 && d > 4) tanks.push([...corner((w / 2 - 1.3) * (hrnd() < 0.5 ? 1 : -1), (d / 2 - 1.3) * (hrnd() < 0.5 ? 1 : -1)), h]);
     }
     const walls = new THREE.Mesh(mergeGeometries(wallGeos), facades.house);
     walls.castShadow = walls.receiveShadow = true;
     const roofs = new THREE.Mesh(mergeGeometries(roofGeos), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
     roofs.castShadow = roofs.receiveShadow = true;
     scene.add(walls, roofs);
+    if (!lite && tanks.length) { // black Sintex tank on most house roofs (one instanced draw)
+      const tg = new THREE.CylinderGeometry(0.6, 0.6, 1.3, 10); tg.translate(0, 0.65, 0);
+      const im = new THREE.InstancedMesh(tg, new THREE.MeshStandardMaterial({ color: "#1c1d20", roughness: 0.5 }), tanks.length);
+      const m = new THREE.Matrix4();
+      tanks.forEach(([x, y, hh], i) => { m.makeTranslation(x, hh, -y); im.setMatrixAt(i, m); });
+      im.castShadow = true;
+      scene.add(im);
+    }
   }
 
   if (data.connectors) buildConnectors(scene, data.connectors, handles);

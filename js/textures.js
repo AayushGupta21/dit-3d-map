@@ -1,4 +1,5 @@
-// Procedural facade textures drawn on canvases: one colour map and one night-glow map per style.
+// Procedural facade textures drawn on canvases: per style a colour map, a night-glow map
+// (rgb = lit window colour, alpha = glass mask used for glass reflections/roughness) and a normal map.
 import * as THREE from "three";
 
 export const BAY = 3.2;     // metres per window bay
@@ -6,82 +7,287 @@ export const FLOOR = 3.6;   // metres per storey
 export const TILE_BAYS = 8; // texture covers 8 bays x 8 floors so lit windows look random
 export const TILE_FLOORS = 8;
 
+// Sizes are in metres. mat: brick | plaster | stone. winW is a fraction of the bay, winH of the storey.
 export const STYLES = {
-  modern:   { wall: "#e3e6ea", band: "#c9ced6", glass: "#3f5a78", frame: "#f4f6f8", roof: "#b9c0c9", winW: 0.78, winH: 0.55 },
-  brick:    { wall: "#b4563d", band: "#e2d8c9", glass: "#33414f", frame: "#efe6da", roof: "#9f4a33", winW: 0.42, winH: 0.5, bricky: true },
+  modern:     { mat: "plaster", wall: "#e3e6ea", band: "#c9ced6", glass: "#3f5a78", frame: "#f4f6f8", roof: "#b9c0c9", winW: 0.78, winH: 0.55, ribbon: true, bandH: 0.35, litP: 0.5, cool: 0.6 },
+  brick:      { mat: "brick", wall: "#b0553c", band: "#e6dccc", glass: "#33414f", frame: "#efe6da", roof: "#9f4a33", winW: 0.42, winH: 0.5, bandH: 0.35, chajja: true, lintel: true, litP: 0.45, cool: 0.5 },
   // DIT look from the campus videos: red-brick piers, tall glass, white slab bands
-  brickglass: { wall: "#ab5138", band: "#ebe4d8", glass: "#3a4f68", frame: "#e9e2d6", roof: "#bdb6ab", winW: 0.62, winH: 0.66, bricky: true, bandH: 9 },
-  brickround: { wall: "#b0533a", band: "#ece5da", glass: "#3c5470", frame: "#efe8de", roof: "#c4bdb2", winW: 0.7, winH: 0.55, bricky: true, bandH: 10 },
-  concrete: { wall: "#dcd3c2", band: "#c8bea9", glass: "#3b4b5c", frame: "#ece6da", roof: "#c4bcae", winW: 0.55, winH: 0.5 },
-  hostel:   { wall: "#b65b41", band: "#efe8dc", glass: "#3d4c5d", frame: "#f2ece2", roof: "#cfc6b6", winW: 0.4, winH: 0.46, balcony: true, bricky: true, bandH: 12 },
+  brickglass: { mat: "brick", wall: "#a84f37", band: "#ebe4d8", glass: "#3a4f68", frame: "#d9dcde", roof: "#bdb6ab", winW: 0.66, winH: 0.66, mull: 3, bandH: 0.45, litP: 0.45, cool: 0.6 },
+  brickround: { mat: "brick", wall: "#ad5239", band: "#ece5da", glass: "#3c5470", frame: "#e5e6e4", roof: "#c4bdb2", winW: 0.7, winH: 0.55, mull: 3, bandH: 0.5, litP: 0.45, cool: 0.6 },
+  concrete:   { mat: "plaster", wall: "#dcd3c2", band: "#c8bea9", glass: "#3b4b5c", frame: "#ece6da", roof: "#c4bcae", winW: 0.55, winH: 0.5, bandH: 0.35, chajja: true, litP: 0.45, cool: 0.5 },
+  hostel:     { mat: "brick", wall: "#b45a40", band: "#efe8dc", glass: "#3d4c5d", frame: "#f2ece2", roof: "#cfc6b6", winW: 0.42, winH: 0.5, balcony: true, bandH: 0.5, litP: 0.62, cool: 0.25 },
   // From the campus videos:
-  stone:      { wall: "#6e5a50", band: "#86756a", glass: "#2c3845", frame: "#9a8a7f", roof: "#7a3b30", winW: 0.36, winH: 0.74, piers: "#5c4a42", bandH: 6 },      // Chanakya
-  brickcream: { wall: "#eadfc6", band: "#efe7d6", glass: "#3c4b5c", frame: "#f5efe2", roof: "#c9c0b0", winW: 0.4, winH: 0.5, piers: "#ad5038", bandH: 8 },      // Visvesvaraya
-  hostelyellow: { wall: "#ecd9a3", band: "#f1e5c2", glass: "#3f4d5d", frame: "#f7efd8", roof: "#d3c7a8", winW: 0.38, winH: 0.48, piers: "#b45a3f", balcony: true, bandH: 8 }, // boys hostels
-  brickgrid:  { wall: "#b5583e", band: "#f1ebe1", glass: "#3a4859", frame: "#efe8dc", roof: "#c7beb0", winW: 0.4, winH: 0.46, bricky: true, grid: true, bandH: 7 }, // Kasturba
-  creamstep:  { wall: "#efe3cf", band: "#d9a9a0", glass: "#45525f", frame: "#f6efe4", roof: "#d8cfc0", winW: 0.44, winH: 0.5, balcony: true, bandH: 6 }, // Raman / Bhabha
-  house:    { wall: "#ece4d4", band: "#d9cfbb", glass: "#4a5a6c", frame: "#f6f1e6", roof: "#c9c2b5", winW: 0.4, winH: 0.45 },
-  round:    { wall: "#e8e3da", band: "#d3ccbf", glass: "#41566d", frame: "#f6f3ee", roof: "#c7c1b6", winW: 0.6, winH: 0.35 },
+  stone:      { mat: "stone", wall: "#6e5a50", band: "#8a796d", glass: "#2c3845", frame: "#5a4a40", roof: "#7a3b30", winW: 0.36, winH: 0.74, piers: "#5c4a42", pierW: 0.55, bandH: 0.3, quoins: true, litP: 0.4, cool: 0.5 },      // Chanakya
+  brickcream: { mat: "plaster", wall: "#eadfc6", band: "#f1e9d8", glass: "#3c4b5c", frame: "#f5efe2", roof: "#c9c0b0", winW: 0.42, winH: 0.5, piers: "#ad5038", pierW: 0.6, bandH: 0.4, chajja: true, litP: 0.5, cool: 0.45 },  // Visvesvaraya
+  hostelyellow: { mat: "plaster", wall: "#ecd9a3", band: "#f1e5c2", glass: "#3f4d5d", frame: "#f7efd8", roof: "#d3c7a8", winW: 0.4, winH: 0.48, piers: "#b45a3f", pierW: 0.5, balcony: true, bandH: 0.4, litP: 0.62, cool: 0.25 }, // boys hostels
+  brickgrid:  { mat: "brick", wall: "#b3573d", band: "#f1ebe1", glass: "#3a4859", frame: "#efe8dc", roof: "#c7beb0", winW: 0.42, winH: 0.48, grid: true, bandH: 0.35, balcony: true, litP: 0.62, cool: 0.3 }, // Kasturba
+  creamstep:  { mat: "plaster", wall: "#efe3cf", band: "#d9a9a0", glass: "#45525f", frame: "#f6efe4", roof: "#d8cfc0", winW: 0.44, winH: 0.5, balcony: true, bandH: 0.3, chajja: true, litP: 0.62, cool: 0.25 }, // Raman / Bhabha
+  house:      { mat: "plaster", wall: "#f1ece3", band: "#ddd3c2", glass: "#4a5a6c", frame: "#f6f1e6", roof: "#c9c2b5", winW: 0.4, winH: 0.42, bandH: 0.3, chajja: true, litP: 0.5, cool: 0.3 },
+  round:      { mat: "plaster", wall: "#e8e3da", band: "#d3ccbf", glass: "#41566d", frame: "#f6f3ee", roof: "#c7c1b6", winW: 0.6, winH: 0.35, bandH: 0.35, litP: 0.45, cool: 0.5 },
 };
 
-const PX_BAY = 64, PX_FLOOR = 72;
+/** Window opening inside one bay/storey cell, in metres (y measured up from the floor level). */
+export function winLayout(st) {
+  const bandH = st.bandH ?? 0.35;
+  const w = st.winW * BAY, h = st.winH * FLOOR;
+  const y0 = bandH + Math.max(0.12, (FLOOR - bandH - h) * 0.42);
+  return { w, h, y0, y1: y0 + h, bandH };
+}
 
 function seeded(seed) {
   let s = seed >>> 0;
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
+const hash = (str) => [...str].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7);
+const css = ([r, g, b], a = 1) => `rgba(${r | 0},${g | 0},${b | 0},${a})`;
+const shade = (c, k) => c.map((v) => Math.max(0, Math.min(255, v * k)));
+const mixc = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+function hexRGB(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 
-export function makeFacade(styleName, maxAniso = 4) {
+const canvasPool = new Map();
+function canvas(w, h, key) {
+  // a fresh canvas per texture (CanvasTexture keeps a reference), but reuse scratch canvases by key
+  if (key) { let c = canvasPool.get(key); if (!c) { c = document.createElement("canvas"); canvasPool.set(key, c); } c.width = w; c.height = h; return c; }
+  const c = document.createElement("canvas"); c.width = w; c.height = h; return c;
+}
+
+function brickPattern(ctx, baseHex, lite, rnd) {
+  const ch = lite ? 2 : 3, bl = lite ? 4 : 8, rows = lite ? 12 : 16, cols = lite ? 16 : 16;
+  const pw = bl * cols, ph = ch * rows;
+  const cv = document.createElement("canvas"); cv.width = pw; cv.height = ph;
+  const x = cv.getContext("2d");
+  const base = hexRGB(baseHex);
+  x.fillStyle = css(mixc(base, [205, 190, 172], 0.45)); x.fillRect(0, 0, pw, ph); // mortar
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * (bl / 2);
+    for (let k = -1; k <= cols; k++) {
+      let c = shade(base, 0.86 + rnd() * 0.26);
+      c = mixc(c, [c[0] * 1.05, c[1] * 0.95, c[2] * 0.9], rnd());
+      if (rnd() < 0.07) c = shade(c, 0.7);          // over-burnt bricks
+      if (rnd() < 0.05) c = mixc(c, [214, 160, 120], 0.35); // pale bricks
+      x.fillStyle = css(c);
+      x.fillRect(k * bl + off, r * ch, bl - 1, ch - 1);
+    }
+  }
+  return ctx.createPattern(cv, "repeat");
+}
+
+/** Facade for one style. lite = half resolution, no normal map. */
+export function makeFacade(styleName, maxAniso = 4, lite = false) {
   const st = STYLES[styleName] || STYLES.concrete;
-  const W = PX_BAY * TILE_BAYS, H = PX_FLOOR * TILE_FLOORS;
-  const col = document.createElement("canvas"); col.width = W; col.height = H;
-  const glow = document.createElement("canvas"); glow.width = W; glow.height = H;
+  const S = lite ? 15 : 30;                    // pixels per metre
+  const W = Math.round(BAY * TILE_BAYS * S), H = Math.round(FLOOR * TILE_FLOORS * S);
+  const SH = S / 2, WH = W / 2, HH = H / 2;     // height map at half resolution
+  const col = canvas(W, H), glow = canvas(W, H);
   const c = col.getContext("2d"), g = glow.getContext("2d");
-  c.fillStyle = st.wall; c.fillRect(0, 0, W, H);
-  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
-  const rnd = seeded(styleName.length * 977 + 13);
+  const hcv = lite ? null : canvas(WH, HH, "height");
+  const hc = hcv ? hcv.getContext("2d", { willReadFrequently: true }) : null;
+  const rnd = seeded(hash(styleName) * 977 + 13);
+  const wall = hexRGB(st.wall), band = hexRGB(st.band), frame = hexRGB(st.frame), glass = hexRGB(st.glass);
+  const L = winLayout(st);
 
-  if (st.bricky) { // faint brick courses
-    c.globalAlpha = 0.12; c.fillStyle = "#5a2414";
-    for (let y = 0; y < H; y += 6) c.fillRect(0, y, W, 1);
-    c.globalAlpha = 1;
+  // metre-space rect helpers (y up from tile bottom)
+  const R = (x, y, w, h) => [x * S, H - (y + h) * S, w * S, h * S];
+  const rect = (x, y, w, h, fill, ht) => {
+    if (fill != null) { c.fillStyle = fill; c.fillRect(...R(x, y, w, h)); }
+    if (hc && ht != null) { hc.fillStyle = `rgb(${ht},${ht},${ht})`; hc.fillRect(x * SH, HH - (y + h) * SH, w * SH, h * SH); }
+  };
+  const wrapDraw = (fn) => { for (const dx of [-W, 0, W]) for (const dy of [-H, 0, H]) fn(dx, dy); };
+
+  // ---------- wall surface ----------
+  g.clearRect(0, 0, W, H);
+  if (hc) { hc.fillStyle = "rgb(128,128,128)"; hc.fillRect(0, 0, WH, HH); }
+  const brickFill = st.mat === "brick" ? brickPattern(c, st.wall, lite, rnd) : st.piers ? brickPattern(c, st.piers, lite, rnd) : null;
+  if (st.mat === "brick") {
+    c.fillStyle = brickFill; c.fillRect(0, 0, W, H);
+    if (hc) { // faint coursing relief
+      hc.fillStyle = "rgb(112,112,112)";
+      for (let y = 0; y < HH; y += 1.5) hc.fillRect(0, Math.floor(y), WH, 0.5);
+    }
+  } else if (st.mat === "stone") {
+    c.fillStyle = css(shade(wall, 0.7)); c.fillRect(0, 0, W, H);
+    const rowH = 0.3;
+    for (let y = 0; y < FLOOR * TILE_FLOORS; y += rowH) {
+      let x = -rnd() * 0.8;
+      while (x < BAY * TILE_BAYS) {
+        const len = 0.55 + rnd() * 0.6;
+        const k = 1.0 + rnd() * 0.3;
+        rect(x + 0.02, y + 0.02, len - 0.04, rowH - 0.04, css(mixc(shade(wall, k), [140, 120, 100], rnd() * 0.15)), 140 + ((rnd() * 20) | 0));
+        x += len;
+      }
+    }
+  } else {
+    c.fillStyle = css(wall); c.fillRect(0, 0, W, H);
+    // speckle
+    for (let i = 0; i < W * H / 60; i++) {
+      c.fillStyle = rnd() < 0.5 ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.07)";
+      c.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 1.5, 1 + rnd() * 1.5);
+    }
   }
-  if (st.piers) { // brick piers between window bays
-    c.fillStyle = st.piers;
-    for (let b = 0; b < TILE_BAYS; b += 1) c.fillRect(b * PX_BAY - 7, 0, 14, H);
+  // large soft colour blotches (weathering) on every material
+  for (let i = 0; i < 36; i++) {
+    const x = rnd() * W, y = rnd() * H, r = (0.8 + rnd() * 3.5) * S, dark = rnd() < 0.6;
+    wrapDraw((dx, dy) => {
+      const gr = c.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+      gr.addColorStop(0, dark ? `rgba(60,45,30,${0.05 + rnd() * 0.05})` : "rgba(255,250,240,0.06)");
+      gr.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = gr; c.fillRect(x + dx - r, y + dy - r, r * 2, r * 2);
+    });
   }
+
+  // ---------- brick piers between bays ----------
+  if (st.piers) {
+    for (let b = 0; b <= TILE_BAYS; b++) {
+      const x = b * BAY - st.pierW / 2;
+      if (st.mat === "stone") rect(x, 0, st.pierW, FLOOR * TILE_FLOORS, css(hexRGB(st.piers)), 165);
+      else { c.fillStyle = brickFill; c.fillRect(...R(x, 0, st.pierW, FLOOR * TILE_FLOORS)); rect(x, 0, st.pierW, FLOOR * TILE_FLOORS, null, 160); }
+      // pier edge shadow
+      rect(x + st.pierW, 0, 0.05, FLOOR * TILE_FLOORS, "rgba(0,0,0,0.12)", null);
+    }
+  }
+
+  const litWarm = [[255, 188, 108], [255, 205, 140], [255, 222, 172], [255, 214, 150]], litCool = [[214, 232, 255], [236, 243, 255], [200, 226, 250]];
+  const curtains = ["#c9b38f", "#a8443c", "#6f86a6", "#ddd6c4", "#8a9a6a", "#c98a3c", "#7b5a8a", "#d8c06a", "#e7e2d6"];
+
   for (let f = 0; f < TILE_FLOORS; f++) {
-    const y0 = f * PX_FLOOR;
-    // floor slab band
-    const bh = st.bandH || 7;
-    c.fillStyle = st.band; c.fillRect(0, y0 + PX_FLOOR - bh, W, bh);
-    if (st.grid) { // white grid lines (Kasturba-style facade)
-      c.fillStyle = st.band;
-      for (let b = 0; b < TILE_BAYS; b++) c.fillRect(b * PX_BAY - 2, y0, 4, PX_FLOOR);
-    }
+    const fy = f * FLOOR;
     for (let b = 0; b < TILE_BAYS; b++) {
-      const x0 = b * PX_BAY;
-      const ww = PX_BAY * st.winW, wh = PX_FLOOR * st.winH;
-      const wx = x0 + (PX_BAY - ww) / 2, wy = y0 + (PX_FLOOR - (st.bandH || 7) - wh) / 2 + 2;
-      if (styleName === "modern") { // continuous glass band
-        c.fillStyle = st.glass; c.fillRect(x0, wy, PX_BAY, wh);
-        c.fillStyle = st.frame; c.fillRect(x0, wy, 3, wh);
-        c.fillStyle = "rgba(255,255,255,0.18)"; c.fillRect(x0 + 6, wy + 3, PX_BAY * 0.3, 3);
-      } else {
-        c.fillStyle = st.frame; c.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
-        c.fillStyle = st.glass; c.fillRect(wx, wy, ww, wh);
-        c.fillStyle = st.frame; c.fillRect(wx + ww / 2 - 1, wy, 2, wh);
-        if (st.balcony && b % 2 === 0) { c.fillStyle = "rgba(0,0,0,0.12)"; c.fillRect(x0 + 4, wy + wh + 1, PX_BAY - 8, 5); }
+      const bx = b * BAY;
+      if (st.ribbon) {
+        const wy = fy + L.y0;
+        rect(bx, wy, BAY, L.h, css(glass), 70);
+        const gr = c.createLinearGradient(0, H - (wy + L.h) * S, 0, H - wy * S);
+        gr.addColorStop(0, "rgba(200,220,240,0.55)"); gr.addColorStop(0.5, "rgba(120,150,180,0.15)"); gr.addColorStop(1, "rgba(0,0,0,0.15)");
+        c.fillStyle = gr; c.fillRect(...R(bx, wy, BAY, L.h));
+        rect(bx, wy, 0.08, L.h, css(frame), 150);
+        g.fillStyle = "rgba(0,0,0,1)"; g.fillRect(...R(bx + 0.08, wy, BAY - 0.08, L.h));
+        if (rnd() < st.litP) { const lc = rnd() < st.cool ? litCool[(rnd() * 3) | 0] : litWarm[(rnd() * 4) | 0]; g.fillStyle = css(lc); g.fillRect(...R(bx + 0.08, wy, BAY - 0.08, L.h)); }
+        continue;
       }
-      // night glow: about 55% of windows lit, warm or cool
-      if (rnd() < 0.55) {
-        const warm = rnd() < 0.75;
-        g.fillStyle = warm ? `rgb(255,${200 + Math.floor(rnd() * 30)},${120 + Math.floor(rnd() * 40)})` : "rgb(200,225,255)";
-        if (styleName === "modern") g.fillRect(x0 + 3, wy, PX_BAY - 3, wh);
-        else g.fillRect(wx, wy, ww, wh);
+      drawWindow(bx + (BAY - L.w) / 2, fy + L.y0, L.w, L.h);
+    }
+    // slab band (floor level) with a highlight on top and a drop shadow below
+    const bh = L.bandH;
+    rect(0, fy, BAY * TILE_BAYS, bh, css(band), 185);
+    rect(0, fy + bh - 0.04, BAY * TILE_BAYS, 0.04, "rgba(255,255,255,0.25)", 200);
+    if (fy > 0) {
+      const y0 = H - fy * S;
+      const gr = c.createLinearGradient(0, y0, 0, y0 + 0.25 * S);
+      gr.addColorStop(0, "rgba(0,0,0,0.28)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = gr; c.fillRect(0, y0, W, 0.25 * S);
+    }
+    // rain streaks running down from the slab band
+    for (let i = 0; i < 10; i++) {
+      const x = rnd() * W, len = (0.4 + rnd() * 1.6) * S, y0 = H - fy * S;
+      if (fy === 0) continue;
+      const gr = c.createLinearGradient(0, y0, 0, y0 + len);
+      gr.addColorStop(0, `rgba(50,40,30,${0.06 + rnd() * 0.08})`); gr.addColorStop(1, "rgba(50,40,30,0)");
+      c.fillStyle = gr; c.fillRect(x, y0, 1 + rnd() * 3, len);
+    }
+    if (st.grid) for (let b = 0; b <= TILE_BAYS; b++) rect(b * BAY - 0.11, fy, 0.22, FLOOR, css(band), 185);
+  }
+  // wrap the top floor's band shadow (tile seam)
+  {
+    const gr = c.createLinearGradient(0, 0, 0, 0.25 * S);
+    gr.addColorStop(0, "rgba(0,0,0,0.28)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+    c.fillStyle = gr; c.fillRect(0, 0, W, 0.25 * S);
+  }
+
+  function drawWindow(x, y, w, h) {
+    const fw = 0.07;
+    // lintel: soldier course on brick, plain band on plaster, and the chajja's soft shadow
+    if (st.lintel || st.mat === "brick") {
+      const lc = st.mat === "brick" ? shade(wall, 0.92) : band;
+      rect(x - 0.12, y + h + fw, w + 0.24, 0.16, css(lc), 150);
+      if (!lite) { c.fillStyle = "rgba(0,0,0,0.18)"; for (let k = x - 0.12; k < x + w + 0.12; k += 0.09) c.fillRect(...R(k, y + h + fw, 0.012, 0.16)); }
+    }
+    // outer frame / reveal
+    rect(x - fw, y - fw, w + fw * 2, h + fw * 2, css(frame), 150);
+    // glass with a sky reflection gradient
+    const gx = x, gy = y, gw = w, gh = h;
+    const dark = 0.75 + rnd() * 0.35;
+    const gr = c.createLinearGradient(0, H - (gy + gh) * S, 0, H - gy * S);
+    gr.addColorStop(0, css(mixc(shade(glass, dark), [185, 205, 225], 0.5)));
+    gr.addColorStop(0.45, css(shade(glass, dark)));
+    gr.addColorStop(1, css(shade(glass, dark * 0.75)));
+    c.fillStyle = gr; c.fillRect(...R(gx, gy, gw, gh));
+    rect(gx, gy, gw, gh, null, 70);
+    // curtains / blinds behind some windows
+    const cur = rnd();
+    let curRect = null, curCol = null;
+    if (cur < 0.42) {
+      curCol = hexRGB(curtains[(rnd() * curtains.length) | 0]);
+      const side = rnd() < 0.5;
+      const cw = side ? gw * (0.2 + rnd() * 0.2) : gw * (0.5 + rnd() * 0.5);
+      const parts = side ? [[gx, cw], [gx + gw - cw, cw]] : [[rnd() < 0.5 ? gx : gx + gw - cw, cw]];
+      curRect = parts;
+      for (const [px, pw] of parts) {
+        c.fillStyle = css(shade(curCol, 0.62), 0.92); c.fillRect(...R(px, gy, pw, gh));
+        c.fillStyle = "rgba(0,0,0,0.18)";
+        for (let k = px; k < px + pw; k += 0.12) c.fillRect(...R(k, gy, 0.04, gh));
       }
+    } else if (cur < 0.55) { // venetian blinds
+      c.fillStyle = "rgba(220,220,210,0.55)";
+      const top = gy + gh * (0.3 + rnd() * 0.7);
+      for (let k = gy + gh - 0.02; k > top - gh * 0.7 && k > gy; k -= 0.07) c.fillRect(...R(gx, k, gw, 0.035));
+    }
+    // reflection sheen on top of everything inside
+    const sh = c.createLinearGradient(...R(gx, gy, gw, gh).slice(0, 2), (gx + gw) * S, H - gy * S);
+    sh.addColorStop(0, "rgba(255,255,255,0.18)"); sh.addColorStop(0.35, "rgba(255,255,255,0.02)"); sh.addColorStop(0.5, "rgba(255,255,255,0.1)"); sh.addColorStop(0.6, "rgba(255,255,255,0)");
+    c.fillStyle = sh; c.fillRect(...R(gx, gy, gw, gh));
+    // recess shadow (top + left inner edge)
+    rect(gx, gy + gh - 0.12, gw, 0.12, "rgba(0,0,0,0.28)", null);
+    rect(gx, gy, 0.05, gh, "rgba(0,0,0,0.15)", null);
+    if (st.chajja) { // soft shadow cast by the sun shade above
+      const top = y + h + fw + 0.12, y0 = H - top * S;
+      const gr = c.createLinearGradient(0, y0, 0, y0 + 0.6 * S);
+      gr.addColorStop(0, "rgba(0,0,0,0.3)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = gr; c.fillRect(...R(x - 0.3, top - 0.6, w + 0.6, 0.6));
+    }
+
+    // night glow (alpha = glass)
+    const on = rnd() < st.litP;
+    let lc = [0, 0, 0];
+    if (on) {
+      lc = rnd() < st.cool ? litCool[(rnd() * litCool.length) | 0] : litWarm[(rnd() * litWarm.length) | 0];
+      lc = shade(lc, rnd() < 0.18 ? 0.35 : 0.75 + rnd() * 0.25); // some dim rooms / corridors
+      if (rnd() < 0.04) lc = [90, 120, 230]; // a television
+      const lg = g.createLinearGradient(0, H - (gy + gh) * S, 0, H - gy * S);
+      lg.addColorStop(0, css(lc)); lg.addColorStop(1, css(shade(lc, 0.62)));
+      g.fillStyle = lg;
+    } else g.fillStyle = "rgba(0,0,0,1)";
+    g.fillRect(...R(gx, gy, gw, gh));
+    if (on && curRect) for (const [px, pw] of curRect) { g.fillStyle = css(mixc(shade(curCol, 0.9), lc, 0.4).map((v, i) => v * (lc[i] / 255) * 0.85)); g.fillRect(...R(px, gy, pw, gh)); }
+
+    // mullions + transom
+    const n = st.mull || (w > 1.6 ? 3 : 2);
+    const mw = 0.05;
+    for (let k = 1; k < n; k++) {
+      const mx = gx + (gw * k) / n - mw / 2;
+      rect(mx, gy, mw, gh, css(frame), 140);
+      g.clearRect(...R(mx, gy, mw, gh));
+    }
+    if (gh > 1.3) {
+      const ty = gy + gh * 0.74;
+      rect(gx, ty, gw, mw, css(frame), 140);
+      g.clearRect(...R(gx, ty, gw, mw));
+    }
+    // sill + grime streaks below it
+    const sl = mixc(band, [235, 232, 225], 0.3);
+    rect(x - 0.12, y - fw - 0.08, w + 0.24, 0.08, css(sl), 210);
+    const sy0 = H - (y - fw - 0.08) * S;
+    const sg = c.createLinearGradient(0, sy0, 0, sy0 + 0.14 * S);
+    sg.addColorStop(0, "rgba(0,0,0,0.25)"); sg.addColorStop(1, "rgba(0,0,0,0)");
+    c.fillStyle = sg; c.fillRect(...R(x - 0.12, y - fw - 0.22, w + 0.24, 0.14));
+    const streaks = 1 + ((rnd() * 4) | 0);
+    for (let k = 0; k < streaks; k++) {
+      const sx = (x + rnd() * w) * S, len = (0.3 + rnd() * 1.4) * S;
+      const gr2 = c.createLinearGradient(0, sy0, 0, sy0 + len);
+      gr2.addColorStop(0, `rgba(45,38,30,${0.07 + rnd() * 0.1})`); gr2.addColorStop(1, "rgba(45,38,30,0)");
+      c.fillStyle = gr2; c.fillRect(sx, sy0, (0.03 + rnd() * 0.08) * S, len);
     }
   }
+
   const mk = (cv, srgb) => {
     const t = new THREE.CanvasTexture(cv);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -89,7 +295,91 @@ export function makeFacade(styleName, maxAniso = 4) {
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
-  return { map: mk(col, true), emissiveMap: mk(glow, true), style: st };
+  const out = { map: mk(col, true), emissiveMap: mk(glow, true), style: st, normalMap: null };
+  if (hc) out.normalMap = mk(heightToNormal(hc, WH, HH, 5), false);
+  return out;
+}
+
+/** Sobel normal map from a grey height canvas (tiles seamlessly). Returns a new canvas. */
+function heightToNormal(hc, w, h, k) {
+  const src = hc.getImageData(0, 0, w, h).data;
+  const cv = canvas(w, h), x = cv.getContext("2d");
+  const img = x.createImageData(w, h), d = img.data;
+  const H = (i, j) => src[(((j + h) % h) * w + ((i + w) % w)) * 4] / 255;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const dx = (H(i + 1, j - 1) + 2 * H(i + 1, j) + H(i + 1, j + 1) - H(i - 1, j - 1) - 2 * H(i - 1, j) - H(i - 1, j + 1)) / 4;
+    const dy = (H(i - 1, j - 1) + 2 * H(i, j - 1) + H(i + 1, j - 1) - H(i - 1, j + 1) - 2 * H(i, j + 1) - H(i + 1, j + 1)) / 4; // +v is up (canvas rows go down)
+    let nx = -dx * k, ny = -dy * k, nz = 1;
+    const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const o = (j * w + i) * 4;
+    d[o] = (nx * 0.5 + 0.5) * 255; d[o + 1] = (ny * 0.5 + 0.5) * 255; d[o + 2] = (nz * 0.5 + 0.5) * 255; d[o + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  return cv;
+}
+
+/** Neutral-grey weathered concrete for flat roof terraces (multiplied by vertex colour). 1 tile = 12 m. */
+export function makeRoofTexture(maxAniso = 4, lite = false) {
+  const N = lite ? 256 : 512, cv = canvas(N, N), x = cv.getContext("2d");
+  const rnd = seeded(91);
+  x.fillStyle = "#f2f2f2"; x.fillRect(0, 0, N, N);
+  // square terrace tiles 0.6 m with tonal variation
+  const t = N / 20;
+  for (let j = 0; j < 20; j++) for (let i = 0; i < 20; i++) {
+    const v = 225 + ((rnd() * 30) | 0);
+    x.fillStyle = `rgb(${v},${v},${v - 4})`; x.fillRect(i * t + 0.5, j * t + 0.5, t - 1, t - 1);
+  }
+  // water stains and dark patches
+  for (let i = 0; i < 26; i++) {
+    const px = rnd() * N, py = rnd() * N, r = (0.06 + rnd() * 0.22) * N;
+    for (const dx of [-N, 0, N]) for (const dy of [-N, 0, N]) {
+      const gr = x.createRadialGradient(px + dx, py + dy, 0, px + dx, py + dy, r);
+      gr.addColorStop(0, `rgba(40,40,36,${0.08 + rnd() * 0.12})`); gr.addColorStop(1, "rgba(40,40,36,0)");
+      x.fillStyle = gr; x.fillRect(px + dx - r, py + dy - r, r * 2, r * 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = maxAniso; tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Clay roof tiles in rows (v = down-slope). 1 tile = 4 m. */
+export function makeTileTexture(maxAniso = 4, lite = false) {
+  const N = lite ? 128 : 256, cv = canvas(N, N), x = cv.getContext("2d");
+  const rnd = seeded(57);
+  const rows = 14, rh = N / rows, cols = 16, cw = N / cols;
+  x.fillStyle = "#a0a0a0"; x.fillRect(0, 0, N, N);
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * cw / 2;
+    for (let k = -1; k <= cols; k++) {
+      const v = 200 + ((rnd() * 55) | 0);
+      const gr = x.createLinearGradient(0, r * rh, 0, (r + 1) * rh);
+      gr.addColorStop(0, `rgb(${v * 0.82 | 0},${v * 0.82 | 0},${v * 0.82 | 0})`); gr.addColorStop(0.85, `rgb(${v},${v},${v})`); gr.addColorStop(1, `rgb(${v * 0.55 | 0},${v * 0.55 | 0},${v * 0.55 | 0})`);
+      x.fillStyle = gr; x.fillRect(k * cw + off + 0.5, r * rh, cw - 1, rh);
+    }
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = maxAniso; tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Subtle plaster grain for details (white-ish so vertex colours show through). 1 tile = 4 m. */
+export function makeGrainTexture(lite = false) {
+  const N = lite ? 64 : 128, cv = canvas(N, N), x = cv.getContext("2d");
+  const rnd = seeded(5);
+  x.fillStyle = "#f4f4f4"; x.fillRect(0, 0, N, N);
+  for (let i = 0; i < N * N / 6; i++) { const v = 215 + ((rnd() * 40) | 0); x.fillStyle = `rgb(${v},${v},${v})`; x.fillRect(rnd() * N, rnd() * N, 1, 1); }
+  for (let i = 0; i < 10; i++) {
+    const px = rnd() * N, py = rnd() * N, r = (0.1 + rnd() * 0.25) * N;
+    for (const dx of [-N, 0, N]) for (const dy of [-N, 0, N]) {
+      const gr = x.createRadialGradient(px + dx, py + dy, 0, px + dx, py + dy, r);
+      gr.addColorStop(0, "rgba(60,55,50,0.08)"); gr.addColorStop(1, "rgba(60,55,50,0)");
+      x.fillStyle = gr; x.fillRect(px + dx - r, py + dy - r, r * 2, r * 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 /** Soft round glow used for street-lamp light pools. */
