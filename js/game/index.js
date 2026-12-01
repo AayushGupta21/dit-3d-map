@@ -6,7 +6,8 @@
 // roles, checks every hit (with lag compensation) and relays positions at 20 Hz. Clients draw other
 // players ~100 ms in the past and interpolate between snapshots, so movement looks smooth.
 //
-// Modes: Shootout (free for all), Team Deathmatch, Capture the Flag, Hide & Seek.
+// Modes: Shootout (free for all), Team Deathmatch, Capture the Flag, Hide & Seek, Survival (co-op waves).
+// The host can fill the room with AI bots (bots.js), or play solo against them with no network at all.
 import * as THREE from "three";
 import { createAudio } from "./audio.js";
 import { createFX } from "./fx.js";
@@ -15,6 +16,7 @@ import { makeAvatar } from "./avatar.js";
 import { createHUD, createMinimap, COLORS, TEAM_COLORS } from "./hud.js";
 import { createRelay, relayConfigured } from "./relay.js";
 import { createHideouts } from "./hideouts.js";
+import { createBots, BOT_NAMES } from "./bots.js";
 
 const MODES = {
   dm: { name: "Shootout", team: false, time: 300e3, target: 10,
@@ -25,12 +27,16 @@ const MODES = {
     info: "Red base: Chanakya Flag Lawn. Blue base: Boys Hostel Sports Ground. Walk up to the enemy flag and press E (on phones tap ✋) to take it, then run into your own ring to score. Your own flag must be at home to score. If your flag is dropped, press E next to it to send it home. First to 3." },
   hs: { name: "Hide & Seek", team: false, hide: 30e3, time: 180e3,
     info: "One seeker counts to 30 while everyone hides. Glowing green doors on some hostels lead to secret rooms on the upper floors (press E or tap ✋); the open hostels, where the rooms are inside them, how high you can climb and the furniture all change every round. The seeker gets a radar ping every 30 s. One shot finds a hider, who then joins the seekers. Hiders: press T to taunt for points." },
+  sv: { name: "Survival", team: true, time: 3600e3,
+    info: "Hold out against endless waves of bots on campus. Each wave has more and smarter bots. You have 3 lives; clear a wave to heal, refill ammo and every 3rd wave earns a life back." },
 };
 const MAX_PLAYERS = Infinity, TICK = 50, INTERP = 100, RESPAWN = 3000, PROTECT = 3000, OVER_TIME = 9000;
 const PEERJS = ["https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js", "https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"];
 const ROOM_PREFIX = "dit3d-r2-";
 const SURF = ["none", "brick", "concrete", "metal", "ground", "player"];
 const DEFAULT_NAMES = ["Red", "Blue", "Green", "Yellow", "Purple", "Orange", "Pink", "Cyan"];
+const MAX_BOTS = 12, SV_LIVES = 3;
+const svBest = () => { try { return +localStorage.getItem("dit-sv-best") || 0; } catch { return 0; } };
 
 const clean = (s) => String(s || "").replace(/[<>&"']/g, "").trim().slice(0, 14);
 const fmt = (ms) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -197,7 +203,7 @@ export function createGame(ctx) {
   let H = null, respawns = [], timers = [];
   const now = () => performance.now();
   const hostNow = () => (isHost ? now() : now() + offset);
-  let fx = null, vm = null, mini = null, hide = null;
+  let fx = null, vm = null, mini = null, hide = null, bots = null;
 
   // local player
   const me = () => (G && G.players[myId]) || null;
@@ -268,15 +274,160 @@ export function createGame(ctx) {
     const players = {};
     for (const [id, p] of Object.entries(H.players)) {
       players[id] = { name: p.name, slot: p.slot, net: p.net, team: p.team, hp: Math.round(p.hp), score: p.score, kills: p.kills, deaths: p.deaths,
-        role: p.role, alive: p.alive, prot: p.prot > t, carry: p.carry };
+        role: p.role, alive: p.alive, prot: p.prot > t, carry: p.carry, lives: p.lives || 0 };
     }
     const flags = H.flags ? { r: { ...H.flags.r }, b: { ...H.flags.b } } : null;
-    bc({ t: "g", g: { mode: H.mode, phase: H.phase, rem: Math.max(0, H.end - t), msg: H.msg, ts: H.ts, players, flags, hs: H.mode === "hs" && H.phase !== "lobby" ? H.hs : 0 } });
+    const sv = H.mode === "sv" && H.phase !== "lobby";
+    bc({ t: "g", g: { mode: H.mode, phase: H.phase, rem: Math.max(0, H.end - t), msg: H.msg, ts: H.ts, players, flags, hs: H.mode === "hs" && H.phase !== "lobby" ? H.hs : 0,
+      solo: !!H.solo, diff: H.diff || "normal", wave: sv ? H.wave : 0, left: sv ? botIds(true).length : 0, next: sv && !H.waveOn ? Math.max(0, H.waveAt - t) : 0 } });
   }
   const feed = (text) => bc({ t: "ev", text });
   function sendSpawn(id, s) {
     pushState(id, now(), [s[0], s[1], 0, s[2], 0, 0]);
     bc({ t: "sp", id, x: r2(s[0]), y: r2(s[1]), yaw: r2(s[2]) });
+    if (bots && bots.has(id)) bots.onSpawn(id, s);
+  }
+
+  // ---------- bots (host only) ----------
+  const isBot = (id) => !!(H && H.players[id] && H.players[id].net === "bot");
+  const botIds = (aliveOnly) => Object.keys(H.players).filter((k) => isBot(k) && (!aliveOnly || H.players[k].alive));
+  const humanIds = () => Object.keys(H.players).filter((k) => !isBot(k));
+  /** Host-side "may a hurt b" (the same rules hostShot uses). */
+  function hostEnemy(a, b) {
+    const P = H && H.players[a], Q = H && H.players[b];
+    if (!P || !Q || a === b) return false;
+    if (H.mode === "hs") return (P.role === "seeker" && Q.role === "hider") || (P.role === "hider" && Q.role === "seeker");
+    return MODES[H.mode].team ? P.team !== Q.team : true;
+  }
+  /** A bot's shot landed (bots.js already did its own aim and line-of-sight checks). */
+  function botDamage(bid, vid, d, head, wi) {
+    const P = H && H.players[bid], V = H && H.players[vid];
+    if (!P || !V || !P.alive || bid === vid || !V.alive || V.prot > now() || H.phase !== "play") return;
+    if (MODES[H.mode].team && V.team === P.team) return;
+    if (H.mode === "hs" && !(P.role === "seeker" && V.role === "hider")) return;
+    P.prot = 0;
+    applyDamage(bid, vid, d, head, wi | 0);
+    pushG();
+  }
+  function getBots() {
+    return bots || (bots = createBots({
+      walk, data, inCampus, lineBlocked, worldHit, hide: () => hide, getH: () => H, latest, pushState, now, bc,
+      damage: botDamage, ctfAct, bases: BASES, spawnSpots, isEnemy: hostEnemy,
+    }));
+  }
+  function addBot(team, diff) {
+    const id = "bot-" + Math.random().toString(36).slice(2, 9);
+    const used = new Set(Object.values(H.players).map((p) => p.name));
+    const free = BOT_NAMES.map((n) => clean("🤖 " + n)).filter((n) => !used.has(n));
+    let name = free[Math.floor(Math.random() * free.length)];
+    for (let k = 2; !name; k++) if (!used.has(`🤖 Bot ${k}`)) name = `🤖 Bot ${k}`;
+    addPlayer(id, name);
+    H.players[id].net = "bot";
+    if (team) H.players[id].team = team;
+    getBots().add(id, diff || H.diff || "normal");
+    return id;
+  }
+  function removeBot(id, quiet) {
+    if (!isBot(id)) return;
+    dropFlag(id);
+    delete H.players[id];
+    buf.delete(id);
+    respawns = respawns.filter((r) => r.id !== id);
+    if (bots) bots.remove(id);
+    if (!quiet) pushG();
+  }
+  /** Lobby: grow or shrink the bot crew to n. */
+  function setBotCount(n) {
+    if (!H || H.phase !== "lobby") return;
+    H.botCount = Math.max(0, Math.min(MAX_BOTS, n));
+    const ids = botIds();
+    for (let i = ids.length; i < H.botCount; i++) { const id = addBot(); sendSpawn(id, spawnFor(id)); }
+    for (const id of ids.slice(H.botCount)) removeBot(id, true);
+    pushG();
+  }
+  /** Kill streaks (all modes but Hide & Seek). */
+  function streak(aid) {
+    const A = H.players[aid], t = now();
+    A.streak = (A.streak || 0) + 1;
+    const quick = t - (A.lastKillT || 0) < 3000;
+    A.lastKillT = t;
+    const text = A.streak === 5 ? "Unstoppable!" : A.streak === 3 ? "Killing spree!" : quick ? "Double kill!" : "";
+    if (!text) return;
+    feed(A.streak === 5 ? `${A.name} is unstoppable!` : A.streak === 3 ? `${A.name} is on a killing spree!` : `${A.name}: double kill!`);
+    bc({ t: "streak", to: aid, text });
+  }
+
+  // ---------- Survival (co-op waves) ----------
+  function svWave() {
+    const n = ++H.wave; H.waveOn = true;
+    const hum = humanIds(), hs = hum.map(latest).filter(Boolean);
+    const count = Math.min(2 + n, 14) + Math.max(0, hum.length - 1);
+    const diff = n <= 2 ? "easy" : n <= 5 ? "normal" : n <= 8 ? "hard" : "insane";
+    const hp = 100 + Math.max(0, n - 6) * 15;
+    const near = (s) => (hs.length ? Math.min(...hs.map((h) => Math.hypot(h[0] - s[0], h[1] - s[1]))) : 90);
+    const ring = spawnSpots().filter((s) => { const d = near(s); return d >= 60 && d <= 130; });
+    for (let i = 0; i < count; i++) {
+      const id = addBot("b", diff);
+      H.players[id].hp = hp;
+      let sp;
+      if (ring.length) {
+        const r = ring[Math.floor(Math.random() * ring.length)];
+        let o = walk.findOpen(r[0] + (Math.random() - 0.5) * 6, r[1] + (Math.random() - 0.5) * 6, 2.5);
+        if (!inCampus(o)) o = r;
+        let tgt = hs[0];
+        for (const h of hs) if (Math.hypot(h[0] - o[0], h[1] - o[1]) < Math.hypot(tgt[0] - o[0], tgt[1] - o[1])) tgt = h;
+        sp = [o[0], o[1], tgt ? Math.atan2(-(tgt[0] - o[0]), tgt[1] - o[1]) : Math.random() * Math.PI * 2];
+      } else sp = pickSpot(hs);
+      sendSpawn(id, sp);
+    }
+    feed(`Wave ${n}: ${count} bots incoming`);
+    bc({ t: "wave", n, count });
+    pushG();
+  }
+  function svCleared() {
+    H.waveOn = false;
+    const life = H.wave % 3 === 0;
+    feed(`Wave ${H.wave} cleared!`);
+    const hum = humanIds();
+    respawns = respawns.filter((r) => !hum.includes(r.id));
+    for (const id of hum) {
+      const P = H.players[id];
+      P.score += 50;
+      if (life) P.lives++;
+      if (P.alive) P.hp = 100;
+      else if (P.lives > 0) { P.alive = true; P.hp = 100; P.prot = now() + PROTECT; sendSpawn(id, spawnFor(id)); }
+    }
+    bc({ t: "refill", n: H.wave, life });
+    H.waveAt = now() + 8000;
+    pushG();
+  }
+  /** Someone went down in Survival. */
+  function svDown(vid) {
+    const V = H.players[vid];
+    if (isBot(vid)) {
+      H.gone.push({ id: vid, at: now() + 2500 });
+      if (H.waveOn && !botIds(true).length) svCleared();
+      return;
+    }
+    V.lives = Math.max(0, (V.lives || 0) - 1);
+    if (V.lives > 0) { const ds = latest(vid); respawns.push({ id: vid, at: now() + RESPAWN, near: ds ? [ds[0], ds[1]] : null }); }
+    else feed(`${V.name} is out of lives`);
+    svCheck();
+  }
+  function svCheck() {
+    if (H.mode !== "sv" || H.phase !== "play") return;
+    if (!humanIds().some((k) => H.players[k].alive || H.players[k].lives > 0)) endRound();
+  }
+  function svTick(t) {
+    for (const g of H.gone.splice(0)) { if (t < g.at) H.gone.push(g); else removeBot(g.id); }
+    if (!H.waveOn && t >= H.waveAt) svWave();
+  }
+  /** Survival round over, back in the lobby: wave bots out, the lobby's bots back in. */
+  function svReset() {
+    for (const id of botIds()) removeBot(id, true);
+    H.gone = []; H.wave = 0; H.waveOn = false;
+    for (const p of Object.values(H.players)) p.lives = 0;
+    setBotCount(H.botCount || 0);
   }
   const others = (id) => Object.keys(H.players).filter((k) => k !== id).map(latest).filter(Boolean);
   const enemiesOf = (id) => Object.keys(H.players).filter((k) => k !== id && H.players[k].alive && (!MODES[H.mode].team || H.players[k].team !== H.players[id].team)).map(latest).filter(Boolean);
@@ -324,6 +475,7 @@ export function createGame(ctx) {
     P.lastShot = t;
     P.prot = 0;
     bc({ t: "fx", id, w: m.w, o: m.o, e: m.e }, id);
+    if (bots) { const s = latest(id); if (s) bots.noise(id, [s[0], s[1]]); }
     if (H.phase !== "play" || !Array.isArray(m.h)) return;
     const T = Math.max(t - 600, Math.min(t, +m.T || t));
     const dmg = new Map();
@@ -368,12 +520,14 @@ export function createGame(ctx) {
     V.hp -= d;
     const kill = V.hp <= 0;
     bc({ t: "hit", a: aid, v: vid, head, kill });
-    if (!kill) return;
-    V.hp = 0; V.alive = false; V.deaths++;
-    A.kills++; A.score++;
+    if (!kill) { if (bots && bots.has(vid)) bots.hurt(vid, aid); return; }
+    V.hp = 0; V.alive = false; V.deaths++; V.streak = 0;
+    A.kills++; A.score += H.mode === "sv" ? 10 : 1;
     if (MODES[H.mode].team) H.ts[A.team]++;
-    feed(`${A.name} ⟶ ${V.name} · ${WEAPONS[wi].name}${head ? " · headshot" : ""}`);
+    feed(`${A.name} ⟶ ${V.name} · ${(WEAPONS[wi] || WEAPONS[0]).name}${head ? " · headshot" : ""}`);
     dropFlag(vid);
+    streak(aid);
+    if (H.mode === "sv") return svDown(vid);
     const ds = latest(vid);
     respawns.push({ id: vid, at: now() + RESPAWN, near: ds ? [ds[0], ds[1]] : null });
     const target = MODES[H.mode].target;
@@ -397,25 +551,32 @@ export function createGame(ctx) {
     ids.forEach((id, i) => (H.players[id].team = i % 2 ? "b" : "r"));
   }
   function startRound() {
-    const ids = Object.keys(H.players);
-    if (ids.length < 2) { toast("You need at least 2 players. Share the invite link."); return; }
+    if (H.mode !== "sv" && Object.keys(H.players).length < 2) { toast("You need at least 2 players. Add bots or share the invite link."); return; }
     respawns = [];
+    if (H.mode === "sv") for (const id of botIds()) removeBot(id, true); // lobby bots step aside; H.botCount brings them back after
+    const ids = Object.keys(H.players);
     H.ts = { r: 0, b: 0 };
-    for (const id of ids) Object.assign(H.players[id], { hp: 100, score: 0, kills: 0, deaths: 0, alive: true, role: "", carry: null, prot: now() + PROTECT });
+    for (const id of ids) Object.assign(H.players[id], { hp: 100, score: 0, kills: 0, deaths: 0, alive: true, role: "", carry: null, prot: now() + PROTECT, streak: 0, lastKillT: 0, lives: 0 });
     const mode = MODES[H.mode];
-    if (mode.team) balanceTeams();
+    if (mode.team && H.mode !== "sv") balanceTeams();
     if (H.mode === "ctf") resetFlags(); else H.flags = null;
     if (H.mode === "hs") {
       const seeker = ids[Math.floor(Math.random() * ids.length)];
       for (const id of ids) { H.players[id].role = id === seeker ? "seeker" : "hider"; H.players[id].prot = 0; }
       H.phase = "hide"; H.end = now() + mode.hide; H.nextPing = 0; H.hs = 1 + Math.floor(Math.random() * 1e9);
       feed(`${H.players[seeker].name} is the seeker. Everyone else: hide!`);
+    } else if (H.mode === "sv") {
+      for (const id of ids) Object.assign(H.players[id], { team: "r", lives: SV_LIVES });
+      H.wave = 0; H.waveOn = false; H.waveAt = now() + 4000; H.gone = [];
+      H.phase = "play"; H.end = now() + mode.time;
+      feed("Survival! The first wave is on its way.");
     } else {
       H.phase = "play"; H.end = now() + mode.time;
       feed(`${mode.name}! Good luck.`);
     }
     H.msg = "";
     for (const id of ids) sendSpawn(id, spawnFor(id));
+    if (bots) bots.onRound();
     bc({ t: "start" });
     pushG();
   }
@@ -427,6 +588,9 @@ export function createGame(ctx) {
       const left = ps.filter((p) => p.role === "hider");
       msg = left.length ? `Hiders win! ${left.map((p) => p.name).join(" & ")} stayed hidden.` : "The seekers found everyone!";
       for (const p of left) p.score += 3;
+    } else if (H.mode === "sv") {
+      const top = ps.filter((p) => p.net !== "bot").sort((a, b) => b.kills - a.kills)[0];
+      msg = `Survived to wave ${H.wave}` + (top && top.kills ? ` · best: ${top.name}, ${top.kills} takedowns` : "");
     } else if (MODES[H.mode].team) {
       msg = H.ts.r === H.ts.b ? `Draw, ${H.ts.r} – ${H.ts.b}` : `${H.ts.r > H.ts.b ? "Red" : "Blue"} team wins, ${Math.max(H.ts.r, H.ts.b)} – ${Math.min(H.ts.r, H.ts.b)}!`;
     } else {
@@ -438,10 +602,19 @@ export function createGame(ctx) {
     pushG();
   }
   function hostTick() {
-    const t = now();
+    const t = now(), gap = t - (hostTick.lastT || t);
     // our tab was paused (phone app switch, background throttling): don't kick relay players for our own silence
-    if (t - (hostTick.lastT || t) > 2000) for (const c of conns.values()) if (c.kind === "relay") c.last = t;
+    if (gap > 2000) for (const c of conns.values()) if (c.kind === "relay") c.last = t;
     hostTick.lastT = t;
+    // solo: nobody else is playing, so a hidden tab pauses the game (timers slide forward, bots stand still)
+    if (H.solo && gap > 250) {
+      const d = gap - TICK;
+      H.end += d; if (H.waveAt) H.waveAt += d; if (H.nextPing) H.nextPing += d;
+      for (const r of respawns) r.at += d;
+      for (const g of H.gone || []) g.at += d;
+    }
+    if (H.solo && document.visibilityState === "hidden") return;
+    if (bots && Object.values(H.players).some((p) => p.net === "bot")) bots.update(Math.min(0.1, gap / 1000 || TICK / 1000));
     if (H.phase === "hide" && t >= H.end) {
       H.phase = "play"; H.end = t + MODES.hs.time; H.nextPing = t + 30000;
       feed("Ready or not, here comes the seeker!"); pushG();
@@ -449,6 +622,7 @@ export function createGame(ctx) {
     else if (H.phase === "over" && t >= H.end) {
       H.phase = "lobby"; H.msg = ""; H.flags = null;
       for (const p of Object.values(H.players)) { p.role = ""; p.prot = 0; }
+      if (H.mode === "sv") svReset();
       pushG();
     }
     for (const r of respawns.splice(0)) {
@@ -459,6 +633,7 @@ export function createGame(ctx) {
       pushG();
     }
     if (H.phase === "play" && H.mode === "ctf") ctfTick(t);
+    if (H.phase === "play" && H.mode === "sv") svTick(t);
     if (H.phase === "play" && H.mode === "hs" && t >= H.nextPing) {
       H.nextPing = t + 30000;
       const hiders = Object.keys(H.players).filter((k) => H.players[k].role === "hider").map((k) => latest(k)).filter(Boolean);
@@ -467,7 +642,9 @@ export function createGame(ctx) {
         const s = latest(sid); if (!s || !hiders.length) continue;
         let best = null, bd = Infinity;
         for (const h of hiders) { const d = Math.hypot(h[0] - s[0], h[1] - s[1]); if (d < bd) { bd = d; best = h; } }
-        bc({ t: "ping", to: sid, ang: Math.atan2(-(best[0] - s[0]), best[1] - s[1]), d: Math.round(bd), x: r2(best[0] + (Math.random() - 0.5) * 20), y: r2(best[1] + (Math.random() - 0.5) * 20) });
+        const x = r2(best[0] + (Math.random() - 0.5) * 20), y = r2(best[1] + (Math.random() - 0.5) * 20);
+        if (bots && bots.has(sid)) bots.ping(sid, x, y);
+        else bc({ t: "ping", to: sid, ang: Math.atan2(-(best[0] - s[0]), best[1] - s[1]), d: Math.round(bd), x, y });
       }
     }
     // positions snapshot
@@ -536,7 +713,8 @@ export function createGame(ctx) {
     feed(`${P.name} left`);
     const ps = Object.values(H.players);
     if (H.phase === "hide" || H.phase === "play") {
-      if (ps.length < 2) endRound();
+      if (H.mode === "sv") svCheck();
+      else if (ps.length < 2) endRound();
       else if (H.mode === "hs" && (!ps.some((p) => p.role === "hider") || !ps.some((p) => p.role === "seeker"))) endRound();
     }
     pushG();
@@ -554,7 +732,7 @@ export function createGame(ctx) {
     switch (m.t) {
       case "g": {
         const prev = G;
-        G = m.g; endLocal = now() + G.rem;
+        G = m.g; endLocal = now() + G.rem; L.nextWave = now() + (G.next || 0);
         onGameState(prev);
         break;
       }
@@ -601,6 +779,9 @@ export function createGame(ctx) {
         else audio.flag(m.ev === "take" ? !mine : mine);
         break;
       }
+      case "streak": if (m.to === myId) { hud.big(m.text, 1800); audio.kill(); } break;
+      case "wave": audio.horn(); hud.big(`Wave ${m.n} · ${m.count} bots incoming`, 2400); break;
+      case "refill": resetAmmo(); audio.fanfare(true); hud.big(`Wave ${m.n} cleared! Health and ammo refilled${m.life ? " · +1 life" : ""}`, 2600); break;
       case "full": toast("That room is full."); leave(); break;
       case "who": if (!isHost && hostLink) hostLink.send({ t: "hello", name: clean($("gmName").value) }); break;
     }
@@ -621,7 +802,10 @@ export function createGame(ctx) {
       } else hud.damage(0);
       L.shake = Math.min(1, L.shake + 0.6);
       if (m.kill) {
-        hud.big(m.hs ? `${nameOf(m.a)} found you! Now you're a seeker too.` : `Taken down by ${nameOf(m.a)} · back in ${RESPAWN / 1000} s`, m.hs ? 2600 : RESPAWN);
+        const lives = G && G.mode === "sv" && me() ? me().lives - 1 : null;
+        hud.big(m.hs ? `${nameOf(m.a)} found you! Now you're a seeker too.`
+          : lives === null ? `Taken down by ${nameOf(m.a)} · back in ${RESPAWN / 1000} s`
+          : lives > 0 ? `Taken down by ${nameOf(m.a)} · ${lives} ${lives === 1 ? "life" : "lives"} left` : "Out of lives · spectating (every 3rd wave cleared brings you back)", m.hs ? 2600 : RESPAWN);
         L.ads = false; L.trigger = false;
       }
     }
@@ -634,12 +818,15 @@ export function createGame(ctx) {
       if (G.phase === "lobby") { audio.music("lobby"); if (lastPhase === "over") resetAmmo(); }
       if (G.phase === "play" && G.mode !== "hs") {
         audio.music("fight"); resetAmmo();
-        hud.big(G.mode === "ctf" ? `Capture the Flag! Go to the ${M && M.team === "r" ? "blue" : "red"} flag and ${isTouch ? "tap ✋" : "press E"} to take it` : MODES[G.mode].name + "!", G.mode === "ctf" ? 4000 : 2200);
+        hud.big(G.mode === "ctf" ? `Capture the Flag! Go to the ${M && M.team === "r" ? "blue" : "red"} flag and ${isTouch ? "tap ✋" : "press E"} to take it`
+          : G.mode === "sv" ? "Survival! Stick together, the first wave is coming" : MODES[G.mode].name + "!", G.mode === "ctf" || G.mode === "sv" ? 4000 : 2200);
       }
       if (G.phase === "hide") { audio.music("hide"); resetAmmo(); hud.big(M && M.role === "seeker" ? "You're the seeker! Counting to 30…" : "Hide! The seeker comes in 30 seconds.", 3500); }
       if (G.phase === "play" && G.mode === "hs") { audio.horn(); hud.big(M && M.role === "seeker" ? "Go find them!" : "Here comes the seeker. Stay hidden!"); }
       if (G.phase === "over") {
-        const won = M && ((MODES[G.mode].team && G.ts[M.team] > G.ts[M.team === "r" ? "b" : "r"]) || (!MODES[G.mode].team && /wins/.test(G.msg) && G.msg.startsWith(M.name)) || (G.mode === "hs" && /Hiders win/.test(G.msg) && M.role === "hider"));
+        const best = svBest();
+        if (G.mode === "sv" && G.wave > best) { try { localStorage.setItem("dit-sv-best", String(G.wave)); } catch { /* private mode */ } }
+        const won = G.mode === "sv" ? G.wave > best : M && ((MODES[G.mode].team && G.ts[M.team] > G.ts[M.team === "r" ? "b" : "r"]) || (!MODES[G.mode].team && /wins/.test(G.msg) && G.msg.startsWith(M.name)) || (G.mode === "hs" && /Hiders win/.test(G.msg) && M.role === "hider"));
         audio.fanfare(!!won); hud.big(G.msg, OVER_TIME - 500);
         L.showBoard = true; setTimeout(() => (L.showBoard = false), OVER_TIME - 1000);
       }
@@ -647,7 +834,7 @@ export function createGame(ctx) {
     }
     if (prev && M && prev.players[myId] && !prev.players[myId].alive && M.alive) $("gmDown").hidden = true;
     if (hide) hide.setOpen(G.mode === "hs" ? G.hs || 0 : null);
-    hud.lobby(G, { code, myId, isHost, modes: MODES, maxPlayers: MAX_PLAYERS });
+    hud.lobby(G, { code, myId, isHost, modes: MODES, maxPlayers: MAX_PLAYERS, solo: !!G.solo, best: svBest() });
     hud.teamScore(G);
     for (const [id, a] of avatars) if (!G.players[id]) { scene.remove(a.g); a.dispose(); avatars.delete(id); buf.delete(id); }
     flagStatus();
@@ -1036,7 +1223,7 @@ export function createGame(ctx) {
     // HUD
     const A = L.ammo[L.w];
     hud.ammo(w, A.mag, A.res, L.reload > 0);
-    const role = !G || G.phase === "lobby" ? "" : G.mode === "hs" ? (M && M.role === "seeker" ? "Seeker" : "Hider") : null;
+    const role = !G || G.phase === "lobby" ? "" : G.mode === "hs" ? (M && M.role === "seeker" ? "Seeker" : "Hider") : G.mode === "sv" && M ? `♥ ${M.lives}` : null;
     $("gmLeft").hidden = !M || !G || G.phase === "lobby";
     if (M) hud.health(G.mode === "hs" ? 100 : M.hp, L.stamina, role);
     const spreadPx = Math.tan(currentSpread(w)) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * (innerHeight / 2);
@@ -1049,8 +1236,10 @@ export function createGame(ctx) {
     }
     if (G) {
       const rem = Math.max(0, endLocal - t);
-      $("gmTimer").textContent = G.phase === "lobby" ? "Lobby" : G.phase === "over" ? "Round over" : (G.phase === "hide" ? "Hide! " : "") + fmt(rem);
-      if (G.phase === "play" && rem < 10500 && rem > 0) { const sec = Math.ceil(rem / 1000); if (sec !== L.lastTick) { L.lastTick = sec; audio.beep(sec <= 3); } }
+      $("gmTimer").textContent = G.phase === "lobby" ? "Lobby" : G.phase === "over" ? "Round over"
+        : G.mode === "sv" ? (G.left ? `Wave ${G.wave} · ${G.left} left` : `Next wave in ${Math.ceil(Math.max(0, L.nextWave - t) / 1000)} s`)
+        : (G.phase === "hide" ? "Hide! " : "") + fmt(rem);
+      if (G.phase === "play" && G.mode !== "sv" && rem < 10500 && rem > 0) { const sec = Math.ceil(rem / 1000); if (sec !== L.lastTick) { L.lastTick = sec; audio.beep(sec <= 3); } }
     }
     if (!isHost && hostLink && t - lastHeard > 3000 && t - (L.pauseT || 0) > 1500) {
       L.pauseT = t;
@@ -1203,9 +1392,20 @@ export function createGame(ctx) {
     if (!peerId && !relay) { status("Couldn't create a room. Check your internet connection and try again."); return; }
     myId = peerId || "h-" + code.toLowerCase();
     isHost = true;
-    H = { mode: "dm", phase: "lobby", end: 0, players: {}, msg: "", ts: { r: 0, b: 0 }, flags: null };
+    H = { mode: "dm", phase: "lobby", end: 0, players: {}, msg: "", ts: { r: 0, b: 0 }, flags: null, botCount: 0, diff: "normal" };
     addPlayer(myId, name);
     begin();
+    pushG();
+  }
+  /** Solo vs bots: no PeerJS, no relay, works offline and starts instantly. */
+  async function createSolo() {
+    const name = clean($("gmName").value); storeName(name);
+    audio.resume();
+    code = "SOLO"; myId = "me"; isHost = true;
+    H = { mode: "dm", phase: "lobby", end: 0, players: {}, msg: "", ts: { r: 0, b: 0 }, flags: null, solo: true, botCount: 3, diff: "normal" };
+    addPlayer(myId, name);
+    begin();
+    setBotCount(3);
     pushG();
   }
 
@@ -1329,7 +1529,9 @@ export function createGame(ctx) {
     try { peer && peer.destroy(); } catch { /* already closed */ }
     for (const c of conns.values()) { try { c.close(); } catch { /* closed */ } }
     if (relay) { relay.close(); relay = null; }
-    peer = null; hostLink = null; myId = null; conns.clear(); buf.clear(); G = null; H = null; lastPhase = null; offsetSamples = [];
+    if (bots) { bots.clear(); bots = null; }
+    peer = null; hostLink = null; myId = null; isHost = false; conns.clear(); buf.clear(); G = null; H = null; lastPhase = null; offsetSamples = [];
+    respawns = []; hostTick.lastT = 0;
     for (const a of avatars.values()) { scene.remove(a.g); a.dispose(); }
     avatars.clear();
     for (const fm of Object.values(flagMeshes)) if (fm.parent) fm.parent.remove(fm);
@@ -1361,12 +1563,21 @@ export function createGame(ctx) {
   // fullscreen has to be asked for inside the click itself: create / join wait on the network for seconds
   const startFs = (p) => { goFullscreen(); return p.then(() => { if (!active) leaveFullscreen(); }, () => { if (!active) leaveFullscreen(); }); };
   $("gmCreate").onclick = () => startFs(create());
+  $("gmSolo").onclick = () => startFs(createSolo());
   $("gmJoin").onclick = () => startFs(join());
   $("gmCode").addEventListener("keydown", (e) => { if (e.key === "Enter") startFs(join()); });
   $("gmClose").onclick = () => { if (!active) { try { peer && peer.destroy(); } catch { /* */ } peer = null; } $("gmStart").hidden = true; };
   $("gmLeave").onclick = leave;
   $("gmLeave2").onclick = leave;
   $("gmStartBtn").onclick = () => { if (isHost) startRound(); };
+  $("gmBotMinus").onclick = () => { if (isHost && H) setBotCount((H.botCount || 0) - 1); };
+  $("gmBotPlus").onclick = () => { if (isHost && H) setBotCount((H.botCount || 0) + 1); };
+  $("gmDiff").onchange = (e) => {
+    if (!isHost || !H || H.phase !== "lobby") return;
+    H.diff = e.target.value;
+    if (bots) for (const id of botIds()) bots.setDifficulty(id, H.diff);
+    pushG();
+  };
   $("gmModes").addEventListener("click", (e) => {
     const m = e.target.dataset.mode;
     if (!m || !isHost || H.phase !== "lobby") return;

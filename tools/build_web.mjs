@@ -2,12 +2,13 @@
 // deployable site to dist/. Upload dist/ to any static host (Netlify, Vercel, GitHub Pages).
 //   npm install && npm run build
 import * as esbuild from "esbuild";
-import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync, statSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
 const OUT = "dist";
-rmSync(OUT, { recursive: true, force: true });
+// wipe the previous build but keep the Vercel project link (dist/.vercel), so deploys go to the right project
+if (existsSync(OUT)) for (const f of readdirSync(OUT)) if (f !== ".vercel") rmSync(`${OUT}/${f}`, { recursive: true, force: true });
 mkdirSync(`${OUT}/assets`, { recursive: true });
 mkdirSync(`${OUT}/data`, { recursive: true });
 

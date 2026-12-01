@@ -50,13 +50,18 @@ Run `npm run build` again after any change to `js/`, `css/` or `data/`.
 
 ## Multiplayer (🎮 Play)
 
-Any number of players (2 or more), each in their own browser. The host's connection carries everyone, so very big games (10+) play best when the host is on good wifi. One person presses **Play → Create a room** and shares the 5-letter code or the invite link; the others join with it. While waiting in the lobby you can walk around and try the guns.
+**Play → Play solo vs bots** starts at once with 3 AI bots, with no network at all (works offline). Or play with any number of friends, each in their own browser. The host's connection carries everyone, so very big games (10+) play best when the host is on good wifi. One person presses **Play → Create a room** and shares the 5-letter code or the invite link; the others join with it. While waiting in the lobby you can walk around and try the guns.
 
 **Modes**
 - **Shootout:** everyone for themselves. Most takedowns in 5 minutes wins, or first to 10.
 - **Team Deathmatch:** Red vs Blue, first team to 25. No friendly fire.
 - **Capture the Flag:** the Red base is the Chanakya Flag Lawn and the Blue base is the Boys Hostel Sports Ground. Grab their flag and bring it home while yours is safe; first to 3 wins. Carrying a flag slows you down. A dropped flag goes home after 20 s.
 - **Hide & Seek:** one seeker counts to 30, then has 3 minutes. The seeker gets a radar ping every 30 s. Found hiders become seekers. Hiders can taunt (T) for points.
+- **Survival:** co-op against endless waves of bots. Each wave has more bots (and, from wave 7, tougher ones) and they get smarter: Easy for waves 1–2, Normal to 5, Hard to 8, then Insane. You have 3 lives; clearing a wave heals everyone, refills ammo and brings back anyone still down with a life left, and every 3rd wave earns a life. Score is 10 per takedown plus 50 per wave cleared. Your best wave is remembered on this device.
+
+**Bots:** in the lobby the host can add up to 12 bots with **− / +** and pick their difficulty (Easy, Normal, Hard, Insane). They fill empty slots in any mode, multiplayer rooms included, and show a BOT tag in the player list. Bots run on the host's tab (`js/game/bots.js`).
+
+**Kill streaks:** two takedowns within 3 s is a double kill; 3 without going down is a killing spree, 5 is unstoppable. Everyone sees it in the feed.
 
 **Weapons:** pistol, rifle (auto), shotgun (8 pellets) and sniper (scope). Each has its own damage, headshot multiplier, range falloff, spread, recoil, magazine and reload.
 
@@ -76,6 +81,7 @@ Any number of players (2 or more), each in their own browser. The host's connect
   - `audio.js`: synthesized 3D sound and music.
   - `avatar.js`: animated players.
   - `hud.js`: UI and minimap.
+  - `bots.js`: AI players (movement, aiming, difficulty levels), run by the host.
 - **Loading:** all of it is loaded only when someone presses Play, about 29 KB gzipped.
 - **Networking:** each guest first tries a direct WebRTC connection to the host (PeerJS). If their network blocks that (common on mobile data and college wifi), the game switches that guest to a relay through Supabase Realtime within a few seconds. The lobby shows "via relay" for those players. Set `SUPABASE_URL` and `SUPABASE_KEY` (the project's publishable key) in `config.js`. Add `?relay` to the URL to test the relay path.
 - **Host authority:** the room creator's tab is the host. It owns health, scores, timers and flags. It checks every hit with lag compensation (where the target really was when the shooter fired, line of sight, range and fire rate). Other players are drawn 100 ms in the past and interpolated, so movement looks smooth.

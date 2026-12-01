@@ -60,6 +60,10 @@ export function createWalk({ camera, canvas, data, joystickEl, knobEl }) {
       const v = Math.max(-rm.hd + 0.45, Math.min(rm.hd - 0.45, -dx * s + dy * c));
       return [rm.cx + u * c - v * s, rm.cy + u * s + v * c];
     }
+    return resolveWorld(x, y);
+  }
+  /** Building collision only (ignores the walker's room) — also used for bots. */
+  function resolveWorld(x, y) {
     for (let iter = 0; iter < 3; iter++) {
       let moved = false;
       for (const bx of boxes) {
@@ -255,7 +259,7 @@ export function createWalk({ camera, canvas, data, joystickEl, knobEl }) {
     apply();
   }
   return {
-    enter, exit, update, resolve, findOpen, setPos, clearance,
+    enter, exit, update, resolve, resolveWorld, findOpen, setPos, clearance,
     get pitch() { return st.pitch; },
     /** Re-place the camera from the walker state (game mode does this every frame, then adds shake). */
     refresh: apply,

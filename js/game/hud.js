@@ -26,6 +26,11 @@ const CSS = `
 .gm-team.r{background:#e5483b33;color:#ff8a80}.gm-team.b{background:#3b82f633;color:#8ab4ff}
 .gm-modes{display:grid;grid-template-columns:1fr 1fr;gap:6px}.gm-modes .pill{height:38px;padding:0 10px;font-size:13px}
 .gm-lobby .pill:disabled{opacity:.5;cursor:default}
+.gm-tag{font-size:10px;font-weight:700;padding:1px 6px;border-radius:99px;background:rgba(255,255,255,.1);color:var(--muted);letter-spacing:.05em}
+.gm-bots{gap:6px}.gm-bots .gm-step{width:38px;padding:0!important;font-size:20px;line-height:1}
+.gm-bots b{min-width:22px;text-align:center;font-variant-numeric:tabular-nums}
+.gm-sel{margin-left:auto;height:38px;padding:0 10px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:inherit;font-size:14px}
+.gm-sel option{color:#111;background:#fff}
 .gm-muted{color:var(--muted);font-size:12px;margin:0}
 .gm-top{position:fixed;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 14px;font-weight:700;font-size:18px;font-variant-numeric:tabular-nums;z-index:5}
 .gm-ts{display:flex;gap:6px;font-size:16px}.gm-ts b{padding:0 8px;border-radius:8px}.gm-ts .r{background:#e5483b}.gm-ts .b{background:#3b82f6}
@@ -198,23 +203,28 @@ body.gm-touch .gm-lobby .pill{height:38px}
 const HTML = `
 <section id="gmStart" class="gm-modal" hidden><div class="gm-card gm-start">
   <button class="iconbtn gm-x" id="gmClose" aria-label="Close">×</button>
-  <h2>Play with friends</h2>
-  <p class="gm-muted" style="font-size:13px">Any number of players, each in their own browser, anywhere on campus. Shootout, Team Deathmatch, Capture the Flag or Hide &amp; Seek.</p>
+  <h2>Play</h2>
+  <p class="gm-muted" style="font-size:13px">Solo against bots, or with any number of friends, each in their own browser. Shootout, Team Deathmatch, Capture the Flag, Hide &amp; Seek or Survival waves.</p>
   <label class="gm-field">Your name<input id="gmName" maxlength="14" placeholder="e.g. Aayush" autocomplete="nickname" /></label>
-  <button class="pill accent gm-big-btn" id="gmCreate">Create a room</button>
+  <button class="pill accent gm-big-btn" id="gmSolo">Play solo vs bots</button>
+  <div class="gm-or">or play with friends</div>
+  <button class="pill gm-big-btn" id="gmCreate">Create a room</button>
   <div class="gm-or">or join a friend</div>
   <div class="gm-join"><input id="gmCode" maxlength="5" placeholder="Room code" autocomplete="off" autocapitalize="characters" /><button class="pill" id="gmJoin">Join</button></div>
   <p class="gm-muted" id="gmStatus"></p>
 </div></section>
 
 <section id="gmLobby" class="gm-card gm-lobby" hidden><details class="gm-fold" open>
-  <summary class="gm-head"><div><span class="gm-muted">ROOM CODE</span><div class="gm-code" id="gmRoom"></div></div><button class="pill" id="gmCopy">Copy invite link</button><span class="gm-chev" aria-hidden="true">▲</span></summary>
+  <summary class="gm-head"><div><span class="gm-muted" id="gmRoomL">ROOM CODE</span><div class="gm-code" id="gmRoom"></div></div><button class="pill" id="gmCopy">Copy invite link</button><span class="gm-chev" aria-hidden="true">▲</span></summary>
   <div class="gm-body">
   <ul class="gm-players" id="gmPlayers"></ul>
   <div class="gm-modes" id="gmModes">
     <button class="pill" data-mode="dm">Shootout</button><button class="pill" data-mode="tdm">Team Deathmatch</button>
     <button class="pill" data-mode="ctf">Capture the Flag</button><button class="pill" data-mode="hs">Hide &amp; Seek</button>
+    <button class="pill" data-mode="sv" style="grid-column:1/-1">Survival</button>
   </div>
+  <div class="gm-row gm-bots" id="gmBotRow" hidden><span class="gm-muted">Bots</span><button class="pill gm-step" id="gmBotMinus" aria-label="Fewer bots">−</button><b id="gmBotN">0</b><button class="pill gm-step" id="gmBotPlus" aria-label="More bots">+</button>
+    <select class="gm-sel" id="gmDiff" aria-label="Bot difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option><option value="insane">Insane</option></select></div>
   <p class="gm-muted" id="gmModeInfo"></p>
   <div class="gm-row"><button class="pill accent" id="gmStartBtn">Start game</button><button class="pill" id="gmLeave">Leave</button></div>
   <p class="gm-muted" id="gmWait"></p>
@@ -323,7 +333,7 @@ export function createHUD() {
     },
     slots(weapons, cur) { $("gmSlots").innerHTML = weapons.map((w, i) => `<span class="${i === cur ? "on" : ""}">${w.key} ${w.name}</span>`).join(""); },
     health(hp, stamina, role) {
-      $("gmHpT").textContent = role === null ? `${Math.max(0, Math.round(hp))} HP` : "";
+      $("gmHpT").textContent = role === null || String(role).startsWith("♥") ? `${Math.max(0, Math.round(hp))} HP` : "";
       $("gmHp").style.width = Math.max(0, hp) + "%";
       $("gmHp").style.background = hp > 50 ? "#22c55e" : hp > 25 ? "#f5b800" : "#e5483b";
       $("gmSt").style.width = Math.round(stamina * 100) + "%";
@@ -341,20 +351,27 @@ export function createHUD() {
           return `<tr class="${id === myId ? "me" : ""}"><td><span class="gm-dot" style="background:${COLORS[p.slot]}"></span> ${esc(p.name)}</td>${team ? `<td><span class="gm-team ${p.team}">${p.team === "r" ? "RED" : "BLUE"}</span></td>` : ""}<td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td></tr>`;
         }).join("") + "</table>";
     },
-    lobby(G, { code, myId, isHost, modes, maxPlayers }) {
+    lobby(G, { code, myId, isHost, modes, maxPlayers, solo, best }) {
       $("gmLobby").hidden = G.phase !== "lobby";
       $("gmRoom").textContent = code;
-      const ids = Object.keys(G.players);
+      $("gmRoom").hidden = !!solo; $("gmCopy").hidden = !!solo;
+      $("gmRoomL").textContent = solo ? "SOLO VS BOTS" : "ROOM CODE";
+      const ids = Object.keys(G.players), nBots = ids.filter((id) => G.players[id].net === "bot").length, humans = ids.length - nBots;
       const team = G.mode === "tdm" || G.mode === "ctf";
       $("gmPlayers").innerHTML = ids.map((id) => {
         const p = G.players[id];
-        return `<li><span class="gm-dot" style="background:${COLORS[p.slot]}"></span>${esc(p.name)}${id === myId ? " <span class='gm-muted'>(you)</span>" : ""}${isHost && id === myId ? " <span class='gm-muted'>· host</span>" : ""}${p.net === "relay" ? " <span class='gm-muted'>· via relay</span>" : ""}${team ? ` <span class="gm-team ${p.team}">${p.team === "r" ? "RED" : "BLUE"}</span>` : ""}</li>`;
-      }).join("") + (ids.length < maxPlayers ? `<li class="gm-muted">${isFinite(maxPlayers) ? `${maxPlayers - ids.length} more can join` : "Anyone with the link can join"}</li>` : "");
+        return `<li><span class="gm-dot" style="background:${COLORS[p.slot]}"></span>${esc(p.name)}${id === myId ? " <span class='gm-muted'>(you)</span>" : ""}${isHost && id === myId ? " <span class='gm-muted'>· host</span>" : ""}${p.net === "relay" ? " <span class='gm-muted'>· via relay</span>" : ""}${p.net === "bot" ? " <span class='gm-tag'>BOT</span>" : ""}${team ? ` <span class="gm-team ${p.team}">${p.team === "r" ? "RED" : "BLUE"}</span>` : ""}</li>`;
+      }).join("") + (!solo && ids.length < maxPlayers ? `<li class="gm-muted">${isFinite(maxPlayers) ? `${maxPlayers - ids.length} more can join` : "Anyone with the link can join"}</li>` : "");
       for (const b of $("gmModes").children) { b.classList.toggle("on", b.dataset.mode === G.mode); b.disabled = !isHost; }
-      $("gmModeInfo").textContent = modes[G.mode].info;
+      $("gmModeInfo").textContent = modes[G.mode].info + (G.mode === "sv" && best ? ` Best: wave ${best}.` : "") + (G.mode === "sv" && nBots ? " (Lobby bots sit this one out.)" : "");
+      $("gmBotRow").hidden = !isHost;
+      $("gmBotN").textContent = nBots;
+      const ds = $("gmDiff");
+      if (document.activeElement !== ds && ds.value !== (G.diff || "normal")) ds.value = G.diff || "normal";
+      const ok = G.mode === "sv" ? humans >= 1 : ids.length >= 2;
       $("gmStartBtn").hidden = !isHost;
-      $("gmStartBtn").disabled = ids.length < 2;
-      $("gmWait").textContent = isHost ? (ids.length < 2 ? "Waiting for friends to join. Walk around and try the guns meanwhile!" : "") : "Waiting for the host to start. Try the guns meanwhile!";
+      $("gmStartBtn").disabled = !ok;
+      $("gmWait").textContent = isHost ? (ok ? "" : solo ? "Add at least one bot to start." : "Add bots or wait for friends to join. Walk around and try the guns meanwhile!") : "Waiting for the host to start. Try the guns meanwhile!";
     },
     teamScore(G) {
       const team = G.mode === "tdm" || G.mode === "ctf";
