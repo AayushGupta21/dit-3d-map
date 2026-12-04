@@ -159,7 +159,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
 
   // ---- grounds / courts ----
   // One material per colour and one line object per line style, so the fills merge into a few draws.
-  const FEATURE_COLORS = { court: "#3d5fae", parking: "#9a9c98", lawn: "#6fae45", field: "#79ad4b" };
+  const FEATURE_COLORS = { court: "#3d5fae", parking: "#9a9c98", lawn: "#799755", field: "#849661" };
   const featureMats = new Map();
   const outlinePts = [], stripePts = [];
   const courtMats = {
@@ -170,13 +170,31 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
   };
   for (const f of data.features) {
     const col = FEATURE_COLORS[f.kind] || FEATURE_COLORS.field;
-    if (!featureMats.has(col)) featureMats.set(col, new THREE.MeshStandardMaterial({ color: col, roughness: 0.95 }));
+    if (!featureMats.has(col)) {
+      const surface = new THREE.MeshStandardMaterial({ color: col, roughness: 0.95 });
+      if (f.kind === "lawn" || f.kind === "field") {
+        // ShapeGeometry supplies metre-scale UVs. Fade fine detail into the
+        // distance using the pixel footprint to keep the overhead view stable.
+        surface.onBeforeCompile = shader => {
+          shader.vertexShader = "varying vec2 turfPosition;\n" + shader.vertexShader.replace(
+            "#include <begin_vertex>", "#include <begin_vertex>\nturfPosition = position.xz;");
+          shader.fragmentShader = "varying vec2 turfPosition;\n" + shader.fragmentShader.replace(
+            "#include <color_fragment>", `#include <color_fragment>
+              vec2 p = turfPosition;
+              float sweep = sin(0.85*p.x + 0.31*p.y + 0.24*sin(p.y*0.21));
+              float grain = sin(22.0*p.x + 2.0*sin(5.0*p.y))*cos(17.0*p.y);
+              float fade = 1.0-smoothstep(0.025,0.15,length(fwidth(p)));
+              diffuseColor.rgb *= 1.0 + 0.048*sweep + 0.075*grain*fade;`);
+        };
+      }
+      featureMats.set(col, surface);
+    }
     const m = new THREE.Mesh(flatPoly(f.pts, 0.08), featureMats.get(col));
     m.receiveShadow = true;
     scene.add(m);
-    if (f.kind !== "parking") {
+    if (f.kind === "court") {
       for (let i = 0; i < f.pts.length; i++) outlinePts.push(toV3(f.pts[i], 0.12), toV3(f.pts[(i + 1) % f.pts.length], 0.12));
-    } else {
+    } else if (f.kind === "parking") {
       // parking bay stripes along the long axis
       const xs = f.pts.map((p) => p[0]), ys = f.pts.map((p) => p[1]);
       for (let y = Math.min(...ys) + 4; y < Math.max(...ys) - 4; y += 6) {
@@ -395,7 +413,19 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     tier(2.1, 4.0, 4.35), tier(1.55, 3.4, 5.85), tier(0.95, 2.7, 7.45),
   ]);
   const trunkMat = new THREE.MeshStandardMaterial({ color: "#6b4a32", roughness: 1 });
-  const roundMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, flatShading: true });
+  // Smooth radial normals and lighter upper leaves give each instanced
+  // crown a readable volume at both walking and campus scale.
+  const crownPos = roundGeo.attributes.position, normals = roundGeo.attributes.normal;
+  const tones = [], n = new THREE.Vector3();
+  for (let i = 0; i < crownPos.count; i++) {
+    const y = crownPos.getY(i);
+    n.set(crownPos.getX(i), (y-4.9)*0.85, crownPos.getZ(i)).normalize();
+    normals.setXYZ(i,n.x,n.y,n.z);
+    const light = THREE.MathUtils.clamp(0.78 + 0.09*(y-4),0.58,1.08);
+    tones.push(light,light*1.02,light*0.95);
+  }
+  roundGeo.setAttribute("color", new THREE.Float32BufferAttribute(tones,3));
+  const roundMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, vertexColors: true });
   const coneMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, flatShading: true });
   handles.treeMats = { round: roundMat, conifer: coneMat };
   const mkInst = (geo, mat, list, colorFn, cast = true) => {

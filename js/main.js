@@ -204,7 +204,7 @@ function applyEnvironment() {
   // Lift the shaded faces with warm ground bounce as daylight returns.
   const daylight = clamp((altDeg + 3) / 16, 0, 1);
   hemi.groundColor.set("#6b7a4a").lerp(c1.set("#c5ac8e"), daylight);
-  hemi.intensity = k.hemiI * (1 + daylight * 0.55 + overcast * 0.35);
+  hemi.intensity = k.hemiI * (1 + daylight * 0.85 + overcast * 0.35);
   hemi.color.copy(k.top).lerp(new THREE.Color("#ffffff"), 0.45);
 
   const nightBright = clamp((altDeg + 8) / 14, 0, 1); // 0 at night, 1 by day
@@ -554,6 +554,19 @@ if (matchMedia("(pointer: coarse)").matches) $("hint").textContent = "Drag to mo
 if (store.get("hinted", false)) { $("hint").hidden = true; $("hint").style.opacity = "0"; } else { store.set("hinted", true); setTimeout(hideHint, 6000); }
 // ⋯ menu: 2D map, Photo 3D, Lock angle
 $("btnMore").onclick = (e) => { e.stopPropagation(); const m = $("moreMenu"); m.hidden = !m.hidden; $("btnMore").setAttribute("aria-expanded", String(!m.hidden)); };
+const flagLawn = DATA.features.find(f => f.flag);
+const chanakya = DATA.buildings.find(b => b.id === "B3");
+$("btnLawnView").hidden = !(flagLawn && chanakya);
+$("btnLawnView").onclick = () => {
+  $("moreMenu").hidden = true;
+  $("btnMore").setAttribute("aria-expanded", "false");
+  const [x,y] = chanakya.c;
+  const dx = flagLawn.c[0]-x, dy = flagLawn.c[1]-y;
+  setMinutes(times.set-60);
+  controls.flyTo({ target: [x+dx*0.22, -(y+dy*0.22)], distance: innerWidth < innerHeight ? 133 : 97,
+    heading: Math.atan2(-dx,-dy)+0.28, tilt: 1.34, duration: 1000 });
+  hideHint();
+};
 addEventListener("pointerdown", (e) => { if (!$("moreMenu").hidden && !e.target.closest?.(".morewrap")) { $("moreMenu").hidden = true; $("btnMore").setAttribute("aria-expanded", "false"); } });
 let toastT;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3500); }

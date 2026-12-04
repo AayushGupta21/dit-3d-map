@@ -288,12 +288,32 @@ function plant(B, p, size, rnd, potCol = null) {
   }
 }
 
+// Arching fronds are narrow folded ribbons, with contrasting top faces.
+function lawnPalm(builder, x, z, height, lite, phase) {
+  builder.prim("cyl8", [x,height/2,z],0.29,height,0.29,0,"#8b7760");
+  const count = lite ? 7 : 11, steps = lite ? 3 : 6;
+  for (let i=0; i<count; i++) {
+    const a = phase + i * 2.39996, reach = height * (0.43 + 0.13 * Math.cos(i));
+    const point = (t, side) => {
+      const spread = Math.sin(Math.PI*t)*0.29*side;
+      return [x+Math.cos(a)*reach*t-Math.sin(a)*spread,
+        height+Math.sin(Math.PI*t)*0.89-t*t*0.68-Math.abs(spread)*0.56,
+        z+Math.sin(a)*reach*t+Math.cos(a)*spread];
+    };
+    for(let j=0;j<steps;j++) for(const side of [-1,1]) {
+      const t=j/steps,u=(j+1)/steps;
+      builder.quad(point(t,0),point(u,0),point(u,side),point(t,side),
+        side<0 ? "#64874b" : "#496b41",0,0,[0,1,0]);
+    }
+  }
+}
+
 /**
  * Lawn dressing in front of Chanakya: a row of painted pots and red flower beds along the lawn edge facing the block.
  * Returns a BufferGeometry for the shared detail material (not clickable), or null.
  */
 export function chanakyaLawn(lawn, front, { lite = false } = {}) {
-  if (!lawn || !front || lite) return null;
+  if (!lawn || !front) return null;
   const rnd = (() => { let s = 99; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); })();
   const P = cleanPoly(lawn.pts);
   const fm = [front.a[0] + front.tx * front.len / 2, front.a[1] + front.ty * front.len / 2];
@@ -308,18 +328,30 @@ export function chanakyaLawn(lawn, front, { lite = false } = {}) {
   for (const e of edges) {
     // inward = left of a CCW edge
     const IN = (s, k) => [e.a[0] + e.tx * s - e.nx * k, e.a[1] + e.ty * s - e.ny * k];
-    for (let s = 1.2; s < e.len - 1.2; s += 1.25) {
+    for (let s = 1.2; s < e.len - 1.2; s += (lite ? 2.5 : 1.25)) {
       const p = IN(s, 0.6);
       plant(B, [p[0], 0, -p[1]], 0.55 + rnd() * 0.25, rnd);
+    }
+    // Space the taller foliage back from the edge so the paths stay clear.
+    if (e.len > 12) {
+      const q=IN(e.len*0.68,3.2);
+      lawnPalm(B,q[0],-q[1],4.6,lite,rnd()*Math.PI);
     }
     // flower bed strip behind the pots
     const s0 = 2, s1 = e.len - 2;
     if (s1 > s0) {
       const m = IN((s0 + s1) / 2, 1.7);
       B.prim("box", [m[0], 0.12, -m[1]], s1 - s0, 0.16, 1.0, e.rot, "#4a3a2c");
-      for (let s = s0 + 0.3; s < s1; s += 0.45) {
+      // A continuous clipped green border backs the bands of flowering plants.
+      const hedge = IN((s0+s1)/2, 2.38);
+      B.prim("box",[hedge[0],0.41,-hedge[1]],s1-s0,0.62,0.62,e.rot,"#596e30");
+      for (let s=s0+0.8; s<s1; s+=lite ? 3 : 1.4) {
+        const q=IN(s,2.38);
+        B.prim("ico",[q[0],0.67,-q[1]],1.55,0.36,0.70,e.rot,"#718738");
+      }
+      for (let s = s0 + 0.3; s < s1; s += (lite ? 0.82 : 0.45)) {
         const q = IN(s, 1.45 + rnd() * 0.5);
-        const fc = rnd() < 0.8 ? "#c81d2a" : rnd() < 0.5 ? "#e8b22a" : "#f2f0ea";
+        const fc = Math.floor(s/3.2)%5 === 4 ? "#e19a3e" : "#c14440";
         B.prim("ico", [q[0], 0.32, -q[1]], 0.42, 0.34, 0.42, rnd() * 6, rnd() < 0.3 ? "#3e7b2f" : fc);
       }
     }
