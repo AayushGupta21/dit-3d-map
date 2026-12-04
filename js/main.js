@@ -577,8 +577,8 @@ for (const [button,id] of [["btnHostels","MESS"],["btnAcademic","VASTU"]]) {
     $("btnMore").setAttribute("aria-expanded","false");
     setMinutes(times.noon-75);
     const heading = -sign.rotation.y + (id === "MESS" ? -0.30 : -0.55);
-    controls.flyTo({target:[sign.position.x,sign.position.z],heading,
-      distance:innerWidth<innerHeight ? 84 : 53,tilt:1.16,duration:900});
+    controls.flyTo({target:[building.data.c[0]*0.65+sign.position.x*0.35, -building.data.c[1]*0.65+sign.position.z*0.35],heading,
+      distance:innerWidth<innerHeight ? 86 : 61,tilt:0.68,duration:900});
     hideHint();
   };
 }
