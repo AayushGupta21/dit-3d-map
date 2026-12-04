@@ -224,6 +224,30 @@ export function buildChanakya(b, h, { lite = false, anisotropy = 4, rnd = Math.r
   });
   if (facadeOBC) facadeMat.onBeforeCompile = facadeOBC;
   const meshes = [];
+  // A campus directory beside the entrance. Placement is approximate and arrows
+  // are omitted because the photographed board's orientation has not been surveyed.
+  const sw = 2.25, sh = 1.54, ss = ps1 + 2.7, off = PORT_D + 0.65;
+  for (const dx of [-sw/2, sw/2]) D.prim("cyl8", EP(front, ss + dx, off, 1.12), 0.07, 2.24, 0.07, 0, "#9da6a7", 0.6);
+  ebox(D, front, ss, off, 1.47, sw + 0.08, sh + 0.08, 0.10, "#798991", 0.5);
+  const canvas = document.createElement("canvas");
+  canvas.width = lite ? 512 : 1024; canvas.height = lite ? 352 : 704;
+  const ctx = canvas.getContext("2d"); ctx.scale(canvas.width / 512, canvas.height / 352);
+  ctx.fillStyle = "#f6f4eb"; ctx.fillRect(0, 0, 512, 352);
+  ctx.fillStyle = "#18335a"; ctx.font = "bold 32px Georgia"; ctx.fillText("DIT UNIVERSITY", 20, 46);
+  ctx.font = "14px sans-serif"; ctx.fillText("CAMPUS DIRECTORY", 22, 74);
+  const rows = [["CHANAKYA", "Administration"], ["VIVEKANANDA", "Career services  /  Café"],
+    ["VISHWAKARMA", "Applied & social sciences"], ["BOYS HOSTELS", "Sarabhai · Bose · Raman · Bhabha"]];
+  rows.forEach(([name, use], i) => {
+    const y = 98 + 58 * i;
+    ctx.fillStyle = "#203e68"; ctx.fillRect(16, y, 185, 52);
+    ctx.fillStyle = "#ffffff"; ctx.font = "bold 18px sans-serif"; ctx.fillText(name, 26, y + 33);
+    ctx.fillStyle = "#243b53"; ctx.font = "17px sans-serif"; ctx.fillText(use, 216, y + 33, 280);
+  });
+  const directory = new THREE.CanvasTexture(canvas); directory.colorSpace = THREE.SRGBColorSpace;
+  directory.anisotropy = anisotropy;
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), new THREE.MeshStandardMaterial({map: directory, roughness: 0.8}));
+  board.rotation.y = front.rot; board.position.fromArray(EP(front, ss, off + 0.055, 1.47));
+  board.receiveShadow = true; meshes.push(board);
   const walls = new THREE.Mesh(A.build(), facadeMat);
   walls.castShadow = walls.receiveShadow = true;
   meshes.push(walls);
