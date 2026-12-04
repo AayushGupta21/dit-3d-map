@@ -134,6 +134,10 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
        vec3 cc = mix(uBase, uGrass, wgt.r);
        cc = mix(cc, uTree, wgt.b * 0.85);
        cc = mix(cc, uSand, smoothstep(0.35, 0.95, wgt.g) * 0.8);
+       // Break up large flat grass patches without moving the traced land-cover boundaries.
+       vec2 metres = vMapUv * vec2(${W.toFixed(2)}, ${H.toFixed(2)});
+       float grassTone = sin(metres.x * 0.24 + sin(metres.y * 0.15)) * cos(metres.y * 0.19);
+       cc *= 1.0 + 0.055 * grassTone * wgt.r;
        diffuseColor.rgb *= cc;`);
   };
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(W, H), groundMat);
@@ -373,8 +377,21 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
   const trees = lite ? data.trees.filter((_, i) => i % 2 === 0) : data.trees;
   const round = trees.filter((t) => t[3] === 0), conif = trees.filter((t) => t[3] === 1);
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.32, 3, 5); trunkGeo.translate(0, 1.5, 0);
-  const roundGeo = new THREE.IcosahedronGeometry(2.6, 0); roundGeo.scale(1, 1.1, 1); roundGeo.translate(0, 4.6, 0);
-  const coneGeo = new THREE.ConeGeometry(2.1, 6.5, 6); coneGeo.translate(0, 5.6, 0);
+  // Build each silhouette once. All trees of that type still share one instanced draw.
+  const crown = (x, y, z, w, h, d) => {
+    const g = new THREE.IcosahedronGeometry(1, 0);
+    g.scale(w, h, d); g.translate(x, y, z); return g;
+  };
+  const roundGeo = lite ? crown(0, 4.6, 0, 2.6, 2.8, 2.6) : mergeGeometries([
+    crown(-0.7, 4.3, 0.45, 1.95, 2.0, 1.95), crown(1, 4.6, -0.55, 1.6, 1.95, 1.65),
+    crown(-0.15, 5.75, -0.25, 1.75, 1.65, 1.6),
+  ]);
+  const tier = (r, h, y) => {
+    const g = new THREE.ConeGeometry(r, h, lite ? 6 : 9); g.translate(0, y, 0); return g;
+  };
+  const coneGeo = lite ? tier(2.1, 6.5, 5.6) : mergeGeometries([
+    tier(2.1, 4.0, 4.35), tier(1.55, 3.4, 5.85), tier(0.95, 2.7, 7.45),
+  ]);
   const trunkMat = new THREE.MeshStandardMaterial({ color: "#6b4a32", roughness: 1 });
   const roundMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, flatShading: true });
   const coneMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, flatShading: true });

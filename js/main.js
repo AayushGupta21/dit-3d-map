@@ -90,7 +90,17 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 16), new THREE.Sha
   vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
   fragmentShader: `uniform vec3 uTop, uHorizon, uBottom; varying vec3 vP;
     void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(uHorizon, uTop, pow(clamp(h,0.0,1.0), 0.55)) : mix(uHorizon, uBottom, clamp(-h*6.0,0.0,1.0));
-    gl_FragColor = vec4(c, 1.0); }`,
+    // Distant foothills, strongest north of the campus. This is an illustrative skyline.
+    vec3 d = normalize(vP);
+    float a = atan(d.x, d.z);
+    float north = smoothstep(-0.5, 0.85, -d.z);
+    float farLine = 0.012 + north * (0.13 + 0.035*cos(5.0*a) + 0.016*sin(11.0*a) + 0.008*cos(23.0*a));
+    float nearLine = farLine * 0.53 + north * 0.012*sin(9.0*a);
+    c = mix(c, mix(uHorizon, uTop, 0.35)*0.85, 1.0-smoothstep(farLine-0.002,farLine+0.002,d.y));
+    c = mix(c, mix(uHorizon, uBottom, 0.30)*0.70, 1.0-smoothstep(nearLine-0.002,nearLine+0.002,d.y));
+    gl_FragColor = vec4(c, 1.0);
+    #include <colorspace_fragment>
+     }`,
 }));
 sky.renderOrder = -1;
 scene.add(sky);
@@ -191,7 +201,10 @@ function applyEnvironment() {
   if (sunDir.dot(mapShadow.sun) < Math.cos(0.004)) mapShadow.force = true;
   sun.color.copy(k.sunC);
   sun.intensity = k.sunI * (1 - overcast * 0.75);
-  hemi.intensity = k.hemiI * (1 + overcast * 0.35);
+  // Lift the shaded faces with warm ground bounce as daylight returns.
+  const daylight = clamp((altDeg + 3) / 16, 0, 1);
+  hemi.groundColor.set("#6b7a4a").lerp(c1.set("#c5ac8e"), daylight);
+  hemi.intensity = k.hemiI * (1 + daylight * 0.55 + overcast * 0.35);
   hemi.color.copy(k.top).lerp(new THREE.Color("#ffffff"), 0.45);
 
   const nightBright = clamp((altDeg + 8) / 14, 0, 1); // 0 at night, 1 by day

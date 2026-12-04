@@ -17,7 +17,7 @@ Then open http://localhost:5173.
 Put it in `config.js` (git-ignored). Enable: Maps JavaScript API, Map Tiles API, Places API (New), Routes API. Restrict the key by HTTP referrer (your site URL and `http://localhost:5173/*`) before publishing, because anyone can see a browser key.
 
 ## Fixing names and buildings
-Building names other than Vedanta, VASTU and Mechanical are **placeholders**, because the outlines were traced from satellite imagery. To fix them:
+Check the per-building `verified` flag in `data/buildings.json` for name confidence. The footprints are traced and the architectural dimensions are approximate. To fix them:
 1. Edit `data/buildings.json`: change `name`, `cat` (academic / hostel / food / admin / sports), `levels`, `style` (modern / brick / concrete / hostel / round), and set `"verified": true`.
 2. Add gates, canteens, ATMs and similar to `data/places.json` (lat/lng: right-click in Google Maps to copy them).
 3. Rebuild the data: `python3 tools/build.py`
@@ -89,3 +89,7 @@ Run `npm run build` again after any change to `js/`, `css/` or `data/`.
 - **Settings (⚙):** look speed, field of view, volumes, invert Y and low graphics.
 
 **Use button (E, or ✋ on phones):** take the enemy flag or send your dropped flag home in Capture the Flag, and use the glowing green stair doors on hostels in Hide & Seek. Those doors lead to hidden rooms on floors 1–3; each round picks five random hostels and gives them new rooms (different size, place, door side, number of floors and furniture), so the hiding spots are never the same twice. In Shootout and Team Deathmatch you come back 12–25 m from where you went down, away from enemies.
+
+### Visual references
+
+The Chanakya entrance and planting use DIT University's [September 2025 cover photograph](https://www.dituniversity.edu.in/uploads/images/Aarohan-September2025.pdf#page=1) as a visual reference. The blue and white directory adapts campus names and destinations from the [university signboard](https://www.dituniversity.edu.in/assets/frontend/pdfs/water_policy_and_water_audit_report.pdf#page=10). Its dimensions and location are approximate. The distant foothills are an illustrative backdrop. No surveyed elevations, tree species or revised building footprints are implied.

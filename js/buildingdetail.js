@@ -112,7 +112,7 @@ export class Builder {
   get empty() { return this.p.length === 0; }
   _v(x, y, z, nx, ny, nz, c, shine, glow, uu, vv) {
     this.p.push(x, y, z); this.n.push(nx, ny, nz); this.c.push(c.r, c.g, c.b); this.f.push(shine, glow);
-    if (uu === undefined) {
+    if (uu == null) {
       const s = this.s, ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
       if (ay > 0.6) this.u.push(x * s, z * s); else if (ax > az) this.u.push(z * s, y * s); else this.u.push(x * s, y * s);
     } else this.u.push(uu, vv);
@@ -375,7 +375,7 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
           for (let x = Math.min(...xs) + 2.5; x < Math.max(...xs) - 2 && n < 48; x += 2.3) {
             const p = [x, y];
             if (!pointIn(p, pts) || edgeDist(p, pts) < 2.2 || taken.some(([q, r]) => Math.hypot(x - q[0], y - q[1]) < r + 1.5)) continue;
-            D.prim("box", [x, roofY + 0.75, -y], 2.1, 0.06, 1.2, 0, "#1e2d48", 0.9, 0, -0.38);
+            D.prim("box", [x, roofY + 0.75, -y], 2.1, 0.06, 1.2, 0, "#1e2d48", 0.9, 0, 0.38);
             D.prim("box", [x, roofY + 0.38, -(y + 0.4)], 1.9, 0.75, 0.06, 0, "#8a8f96", 0.4);
             n++;
           }
@@ -500,6 +500,18 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
       const dw = Math.min(2.6, e.bw - 0.4);
       ebox(D, e, s, 0.04, 0.56 + 1.25, dw + 0.24, 2.5 + 0.12, 0.06, "#d8d8d4", 0.3);  // door frame
       ebox(D, e, s, 0.08, 0.56 + 1.2, dw, 2.4, 0.04, "#26313c", 0.9, 0.55);          // glass door, lobby glows at night
+      if (!lite) {
+        // Divide the single sheet into two door leaves and a fixed transom above.
+        ebox(D, e, s, 0.115, 1.63, 0.055, 2.14, 0.045, "#8e9699", 0.55);
+        ebox(D, e, s, 0.115, 2.69, dw, 0.065, 0.045, "#879195", 0.55);
+        for (const side of [-1, 1]) {
+          ebox(D, e, s + side * 0.14, 0.18, 1.59, 0.038, 0.46, 0.055, "#c8c6bd", 0.7);
+        }
+        // Fine nosings make individual treads legible on the approach.
+        for (const [offset, height] of [[dep - 0.025, 0.56], [dep + 0.375, 0.38], [dep + 0.775, 0.20]]) {
+          ebox(D, e, s, offset, height + 0.005, pw - 0.12, 0.01, 0.045, "#dfd6c4");
+        }
+      }
     }
   }
 
