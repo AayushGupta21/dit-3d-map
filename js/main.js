@@ -575,8 +575,11 @@ $("hostelView").onchange = event => {
   $("btnMore").setAttribute("aria-expanded","false");
   setMinutes(times.noon-65);
   const [x,y] = residence.data.c;
-  controls.flyTo({target:[x,-y],heading:(residence.group.userData.entranceHeading ?? 0)-0.34,
-    distance: Math.max(43, residence.height*2.1)*(innerWidth<innerHeight?1.32:1),
+  const heading = (residence.group.userData.entranceHeading ?? 0)-0.34;
+  // Aim the ground target behind the facade so the pitched camera frames the upper storeys.
+  const inset = residence.height*0.45;
+  controls.flyTo({target:[x+Math.sin(heading)*inset,-y-Math.cos(heading)*inset],heading,
+    distance: Math.max(53, residence.height*2.35)*(innerWidth<innerHeight?1.40:1),
     tilt:0.81,duration:900});
   hideHint();
 };
