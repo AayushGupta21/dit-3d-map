@@ -239,7 +239,7 @@ const CLOTHES = ["#d23a3a", "#2f62b8", "#f2c230", "#ffffff", "#3a9a55", "#e07a2e
  * Detail geometry for one campus building.
  * Returns { detail: BufferGeometry, roof: BufferGeometry|null, roofKind: "flat"|"tile"|null }.
  */
-export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], porticos = [] } = {}) {
+export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], porticos = [], entrance = null } = {}) {
   const pts = cleanPoly(b.pts);
   const E = edgeList(pts);
   const D = new Builder(4);
@@ -393,6 +393,7 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
     let d = Infinity;
     for (const r of roads) for (let i = 0; i < r.length - 1; i++) d = Math.min(d, segDist(mx, my, r[i][0], r[i][1], r[i + 1][0], r[i + 1][1]));
     d -= e.len * 0.15; // prefer long edges
+    if (entrance) d = segDist(...entrance, ...e.a, ...e.b);
     if (d < fd) { fd = d; front = e; }
   }
 
@@ -478,7 +479,31 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
   }
 
   // ---- entrance porch: canopy on two columns, steps, glass door with a lit lobby ----
-  if (front && !(hostel && corridorEdges.has(front))) {
+  let nameplate = null;
+  if (front && b.id === "VED") {
+    // Cinematic tour frame 025: ribbon glazing over a deep cream fascia,
+    // square arcade piers, a brick landing and stainless-steel guard rails.
+    const e = front, mid = e.len / 2, width = e.len - 1, dep = 3.1;
+    const span = width / 3;
+    for (let j = 0; j < 4; j++)
+      ebox(D,e,mid-width/2+j*span,dep-0.4,1.8,0.7,3.6,0.7,"#e5d8bb");
+    ebox(D,e,mid,dep/2,3.85,width+0.7,1.05,dep,"#efdfc1");
+    nameplate = { p: EP(e,mid,dep+0.012,3.85), rot:e.rot };
+    const deck = Math.min(13,width*0.65);
+    ebox(D,e,mid,dep+0.32,0.32,deck,0.64,1.5,"#9d5949");
+    ebox(D,e,mid,dep+0.32,0.65,deck+0.08,0.08,1.55,"#c5b9a6");
+    for (let i=0;i<=6;i++)
+      ebox(D,e,mid+deck*(i/6-0.5),dep+1.02,1.13,0.055,0.95,0.055,"#c2c4bd",0.7);
+    for (const y of [0.96,1.23,1.59])
+      ebox(D,e,mid,dep+1.02,y,deck,0.05,0.05,"#c2c4bd",0.7);
+    for (let f=1;f<levels;f++) for(let j=0;j<3;j++) {
+      const s=mid+span*(j-1), y=(f+0.55)*FLOOR, w=span*0.82;
+      ebox(D,e,s,0.52,y,w,1.22,0.08,"#344652",0.8);
+      ebox(D,e,s,0.65,y+0.72,w+0.28,0.21,0.48,"#efe2c9");
+      ebox(D,e,s,0.57,y-0.65,w+0.15,0.10,0.19,"#ddd2bd");
+      for(let k=1;k<7;k++) ebox(D,e,s+w*(k/7-0.5),0.58,y,0.055,1.22,0.04,"#c7c5b9",0.4);
+    }
+  } else if (front && !(hostel && corridorEdges.has(front))) {
     const e = front;
     const mid = [e.a[0] + e.tx * e.len / 2, e.a[1] + e.ty * e.len / 2];
     const nearPortico = porticos.some((p) => Math.hypot(p[0] - mid[0], p[1] - mid[1]) < 30);
@@ -515,5 +540,5 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
     }
   }
 
-  return { detail: D.build(), roof: lite || R.empty ? null : R.build(), roofKind };
+  return { nameplate, detail: D.build(), roof: lite || R.empty ? null : R.build(), roofKind };
 }

@@ -274,6 +274,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
   if (roofMat) roofMat.onBeforeCompile = tileMat.onBeforeCompile = detailOBC;
   const roadLines = data.roads.filter((r) => r.w > 2.5 && r.pts.length > 1).map((r) => r.pts);
   const porticos = (data.connectors || []).filter((c) => c.type === "portico").map((c) => [(c.pts[0][0] + c.pts[c.pts.length - 1][0]) / 2, (c.pts[0][1] + c.pts[c.pts.length - 1][1]) / 2]);
+  const vedantaEntry = data.connectors?.find(c => c.type === "stairs" && /Vedanta entrance/i.test(c.name))?.pts[0];
   const hashId = (s) => [...s].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
 
   for (const b of data.buildings) {
@@ -286,7 +287,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
 
     if (isChanakya(b)) { // modelled from a photo: own facade atlas, piers, corner tower, portico (js/chanakya.js)
       const lawn = data.features.find((f) => f.flag) || data.features.find((f) => /chanakya/i.test(f.name || ""));
-      const ch = buildChanakya(b, h, { lite, anisotropy, rnd, lawnC: lawn && lawn.c, facadeOBC, detailMat, roofMat });
+      const ch = buildChanakya(b, h, { lite, anisotropy, rnd, lawnC: lawn && lawn.c, facadeOBC, detailMat });
       for (const m of ch.meshes) group.add(m);
       handles.facadeMats.push(ch.facadeMat);
       const lg = chanakyaLawn(lawn, ch.front, { lite });
@@ -303,7 +304,17 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     walls.castShadow = walls.receiveShadow = true;
     group.add(walls);
 
-    const det = buildingDetail(b, h, st, { lite, rnd, roads: roadLines, porticos });
+    const det = buildingDetail(b, h, st, { lite, rnd, roads: roadLines, porticos, entrance: b.id === "VED" ? vedantaEntry : null });
+    if (det.nameplate) {
+      const cv = document.createElement("canvas"); cv.width = 512; cv.height = 96;
+      const ctx = cv.getContext("2d"); ctx.fillStyle = "#813e32"; ctx.font = "bold 74px sans-serif";
+      ctx.textAlign = "center"; ctx.fillText("VEDANTA", 256, 75);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = anisotropy;
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.8),
+        new THREE.MeshStandardMaterial({map: tex, transparent: true, depthWrite: false}));
+      sign.position.fromArray(det.nameplate.p); sign.rotation.y = det.nameplate.rot;
+      sign.name = "Vedanta entrance lettering"; group.add(sign);
+    }
     const dm = new THREE.Mesh(det.detail, detailMat);
     dm.castShadow = dm.receiveShadow = true;
     group.add(dm);

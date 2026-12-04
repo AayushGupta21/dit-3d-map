@@ -78,12 +78,11 @@ export function chanakyaFront(b, lawnC) {
  * Builds Chanakya's meshes. Returns { meshes, facadeMat, front } — the caller tags the meshes and adds them to the group.
  * The footprint walls (0..h, FrontSide, no holes) stay in the facade mesh; piers, tower and portico protrude from them.
  */
-export function buildChanakya(b, h, { lite = false, anisotropy = 4, rnd = Math.random, lawnC = null, facadeOBC, detailMat, roofMat }) {
+export function buildChanakya(b, h, { lite = false, anisotropy = 4, rnd = Math.random, lawnC = null, facadeOBC, detailMat }) {
   const { E, front } = chanakyaFront(b, lawnC);
   const tint = new THREE.Color(1, 1, 1);
   const A = new AtlasGeo(tint);
   const D = new Builder(4);
-  const R = lite ? D : new Builder(12);
   const K = CHK;
   const fi = E.indexOf(front);
   const side = E[(fi - 1 + E.length) % E.length]; // edge that ends at the tower corner (front.a)
@@ -165,21 +164,31 @@ export function buildChanakya(b, h, { lite = false, anisotropy = 4, rnd = Math.r
   ringWall(D, pl, 0, 0.45, "#8a7e72");
   ringCap(D, pts, pl, 0.45, "#a99d90");
 
-  // ---- flat roof behind a parapet ----
-  const roofY = h - 0.9;
-  const pin = offsetPoly(pts, -0.3);
-  polyCap(R, pin, roofY, "#b9b2a6", lite ? 0 : 12);
-  ringWall(D, pin, roofY, h, "#c9b68e", true);
-  ringCap(D, pin, offsetPoly(pts, 0.04), h, creamHi);
-  if (!lite) { // stair room and two black water tanks, set back from the front
-    const c = b.c, back = [c[0] - front.nx * 5, c[1] - front.ny * 5];
-    D.prim("box", [back[0], roofY + 1.5, -back[1]], 4.4, 3.0, 3.4, front.rot, "#cdb98f");
-    D.prim("box", [back[0], roofY + 3.06, -back[1]], 4.7, 0.12, 3.7, front.rot, creamHi);
-    for (const t of [-0.75, 0.75]) {
-      const x = back[0] + front.tx * t * 1.6, y = back[1] + front.ty * t * 1.6;
-      D.prim("cyl12", [x, roofY + 3.12 + 0.7, -y], 1.15, 1.4, 1.15, 0, "#1b1c1f", 0.25);
+  // Campus-tour aerials 001 and 038 show red roof fields between pale
+  // transverse ribs, behind a light perimeter fascia. Interpolate the actual
+  // four-corner footprint so the roof cannot drift outside the traced block.
+  const pin = offsetPoly(pts, -0.24);
+  const corners = [...pin.slice(fi), ...pin.slice(0, fi)];
+  const at = (u, v, y) => {
+    const [a,b,c,d] = corners;
+    return [ (1-v)*((1-u)*a[0]+u*b[0])+v*((1-u)*d[0]+u*c[0]), y,
+            -((1-v)*((1-u)*a[1]+u*b[1])+v*((1-u)*d[1]+u*c[1])) ];
+  };
+  const eave = h - 0.76, ridge = h - 0.18;
+  const slopes = [[0,0.5,eave,ridge],[0.5,1,ridge,eave]];
+  if (corners.length === 4) {
+    for (const [v,w,lo,hi] of slopes) {
+      D.quad(at(0,v,lo),at(1,v,lo),at(1,w,hi),at(0,w,hi),"#aa4437",0.15,0,[0,1,0]);
+      for (let i=1; i<4; i++) {
+        const u=i/4, r=0.004;
+        D.quad(at(u-r,v,lo+0.07),at(u+r,v,lo+0.07),at(u+r,w,hi+0.07),at(u-r,w,hi+0.07),"#dfcfba",0,0,[0,1,0]);
+      }
     }
+  } else {
+    polyCap(D, pin, eave, "#aa4437");
   }
+  ringWall(D, pin, eave, h, "#a45643", true);
+  ringCap(D, pin, offsetPoly(pts, 0.04), h, creamHi);
 
   // ---- entrance portico at the middle of the front ----
   const span = Math.max(3, Math.min(nbF - 3, Math.round(nbF * 0.55)));
@@ -254,11 +263,6 @@ export function buildChanakya(b, h, { lite = false, anisotropy = 4, rnd = Math.r
   const dm = new THREE.Mesh(D.build(), detailMat);
   dm.castShadow = dm.receiveShadow = true;
   meshes.push(dm);
-  if (!lite && !R.empty && roofMat) {
-    const rm = new THREE.Mesh(R.build(), roofMat);
-    rm.castShadow = rm.receiveShadow = true;
-    meshes.push(rm);
-  }
   return { meshes, facadeMat, front };
 }
 
