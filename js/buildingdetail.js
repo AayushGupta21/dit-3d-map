@@ -247,7 +247,8 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
   const L = winLayout(st);
   const brickish = st.mat === "brick";
   const levels = b.levels;
-  const hostel = b.cat === "hostel";
+  const sarabhai = b.id === "R1" || b.id === "R2";
+  const hostel = b.cat === "hostel" && !sarabhai;
   const pitched = b.roof === "red" && pts.length === 4;
   const wallC = st.wall, bandC = st.band;
   const parC = b.id === "B1" ? "#9b5846" : brickish ? bandC : st.mat === "stone" ? hexMix(wallC, "#000000", 0.1) : wallC;
@@ -524,6 +525,31 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
       ebox(D,e,mid,depth/2,beam,width,1.12,depth,brick);
       nameplate = {p:EP(e,mid,depth+0.015,beam),rot:e.rot,color:"#eee7d8",
                    text:isMess ? "ANNAPURNA" : isArch ? "VASTU" : "CHARAK"};
+      if (isMess) {
+        // Brick stair tower and clipped planting beside the entrance (hostel annexure, p. 3).
+        for (const side of [-1,1]) {
+          ebox(D,e,mid+side*(width/2-0.45),0.49,h/2,1.05,h+0.65,1.02,brick);
+          const garden = mid + side * (width/2 + 3);
+          D.prim("cyl16",EP(e,garden,1.65,0.14),5.1,0.28,2.4,e.rot,"#cfc7b6");
+          D.prim("cyl16",EP(e,garden,1.65,0.30),4.87,0.10,2.20,e.rot,"#788643");
+          for (let j=-1;j<=1;j++)
+            D.prim("ico",EP(e,garden+j*1.32,1.65,0.67),1.45,0.80,1.02,e.rot,"#476b37");
+        }
+      } else {
+        // Potted palms and a pale continuous sill outside the studios (tour frames 028–031).
+        for (const side of [-1,1]) for (const k of [0,1]) {
+          const pos = mid + side * (width/2 + 0.65 + k*1.02);
+          D.prim("cyl12",EP(e,pos,1.23,0.36),0.63,0.72,0.63,0,"#346948");
+          D.prim("cyl12",EP(e,pos,1.23,0.70),0.68,0.08,0.68,0,"#b29546");
+          for(let j=0;j<7;j++) {
+            const a=j*2.4;
+            const base=EP(e,pos,1.23,0.73), tip=[base[0]+Math.cos(a)*0.69,1.62,base[2]+Math.sin(a)*0.69];
+            const l=[base[0]+Math.cos(a)*0.42-Math.sin(a)*0.12,1.40,base[2]+Math.sin(a)*0.42+Math.cos(a)*0.12];
+            const r=[l[0]+Math.sin(a)*0.24,l[1],l[2]-Math.cos(a)*0.24];
+            D.quad(base,l,tip,r,j%2 ? "#678142" : "#456d40",0,0,[0,1,0]);
+          }
+        }
+      }
       // The two academic blocks have tall stairwell glazing. VASTU's
       // distinctive turquoise window turns the corner and has an arched head.
       if (!isMess) {
@@ -539,6 +565,14 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
           if (isArch) for (let k=0;k<16;k++) {
             const arc = n => EP(face,center+half*Math.cos(n*Math.PI/16),0.41,spring+half*Math.sin(n*Math.PI/16));
             D.tri(EP(face,center,0.41,spring),arc(k),arc(k+1),glass,0.78,0,out3(face));
+          }
+          if (isArch) {
+            // Cream arch trim and the projecting sill visible around both glass faces.
+            for (let k=0;k<16;k++) {
+              const rim=(j,r)=>EP(face,center+r*Math.cos(j*Math.PI/16),0.44,spring+r*Math.sin(j*Math.PI/16));
+              D.quad(rim(k,half),rim(k+1,half),rim(k+1,half+0.16),rim(k,half+0.16),"#dfd8c3",0,0,out3(face));
+            }
+            ebox(D,face,center,0.28,sill-0.10,w+0.55,0.20,0.63,"#e3dac3");
           }
           for (let k=-2;k<=2;k++) {
             const dx=k*w/6, top=spring+(isArch ? Math.sqrt(half*half-dx*dx) : 0);
@@ -607,14 +641,26 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
     }
   }
 
+  if (sarabhai && front) {
+    const face = front, mid = face.len/2, bay = Math.min(6, face.len*0.55);
+    ebox(D,face,mid,0.18,h/2,bay,h,0.4,"#975642");
+    for(let floor=1;floor<levels;floor++) {
+      const y=(floor+0.51)*FLOOR;
+      ebox(D,face,mid,0.40,y,bay*0.68,1.22,0.10,"#597075",0.65);
+      for(const k of [-1,0,1]) ebox(D,face,mid+k*bay*0.17,0.47,y,0.055,1.22,0.045,"#dfd6c3");
+    }
+    if(b.id==="R2") nameplate={p:EP(face,mid,0.43,3.64),rot:face.rot,text:"SARABHAI",color:"#f1e8cf"};
+  }
   if (b.id === "B1") {
     // Frame 034 shows the name on the brick parapet nearest the skywalk.
     const e = longest;
     nameplate = { p: EP(e, Math.min(5, e.len / 2), 0.08, h + 0.52),
       rot: e.rot, text: "VISVESVARAYA", color: "#eee4cc" };
     for (const face of E) {
+      // Low cream cornice under the long brick parapet in cinematic frame 034.
+      ebox(D,face,face.len/2,0.19,h-0.12,face.len,0.22,0.62,"#e8d9bd");
       for (let j=1; j<face.nb; j++)
-        ebox(D,face,j*face.bw,0.12,h/2,0.92,h,0.26,"#9f604a");
+        ebox(D,face,j*face.bw,0.25,h/2,0.96,h,0.52,"#9f604a");
     }
   }
   if (st.grid) {

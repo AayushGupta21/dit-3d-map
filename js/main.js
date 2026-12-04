@@ -567,6 +567,21 @@ $("btnLawnView").onclick = () => {
     heading: Math.atan2(-dx,-dy)+0.28, tilt: 1.34, duration: 1000 });
   hideHint();
 };
+// Use the modelled entrance orientation so these views track footprint corrections.
+for (const [button,id] of [["btnHostels","MESS"],["btnAcademic","VASTU"]]) {
+  const building = world.buildingById.get(id);
+  const sign = building?.group.children.find(mesh => mesh.name.endsWith("lettering"));
+  $(button).hidden = !sign;
+  $(button).onclick = () => {
+    $("moreMenu").hidden = true;
+    $("btnMore").setAttribute("aria-expanded","false");
+    setMinutes(times.noon-75);
+    const heading = -sign.rotation.y + (id === "MESS" ? -0.30 : -0.55);
+    controls.flyTo({target:[sign.position.x,sign.position.z],heading,
+      distance:innerWidth<innerHeight ? 84 : 53,tilt:1.16,duration:900});
+    hideHint();
+  };
+}
 addEventListener("pointerdown", (e) => { if (!$("moreMenu").hidden && !e.target.closest?.(".morewrap")) { $("moreMenu").hidden = true; $("btnMore").setAttribute("aria-expanded", "false"); } });
 let toastT;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3500); }

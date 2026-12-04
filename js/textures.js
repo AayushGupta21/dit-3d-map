@@ -32,9 +32,9 @@ export const STYLES = {
 Object.assign(STYLES, {
   bhabha: { ...STYLES.creamstep, wall: "#efe4d6", band: "#d6b8ac", winW: 0.49, chajja: false },
   raman: { ...STYLES.creamstep, wall: "#e7e4d7", band: "#c9c3b7", winW: 0.52, chajja: false },
-  mess: { ...STYLES.brick, wall: "#a85640", band: "#d0b9a5", winH: 0.3, ribbon: true, chajja: false },
+  mess: { ...STYLES.concrete, wall: "#eadbc4", band: "#995441", bandH: 0.86, winW: 0.70, winH: 0.36, chajja: false },
   visvesvaraya: { ...STYLES.brickcream, pierW: 1.12, winW: 0.58, wall: "#e8d7b6", chajja: false },
-  sarabhai: { ...STYLES.brickgrid, wall: "#a35b48", winW: 0.5, bandH: 0.20 },
+  sarabhai: { ...STYLES.brick, wall: "#9c5845", band: "#a2604f", winW: 0.62, winH: 0.40, bandH: 0.09, chajja: false, lintel: false },
   campusBrick: { ...STYLES.brick, wall: "#a05b43", band: "#ddcdb9", winH: 0.49, bandH: 0.16 },
 });
 export function campusStyle(b) {
@@ -140,6 +140,12 @@ export function makeFacade(styleName, maxAniso = 4, lite = false) {
     for (let i = 0; i < W * H / 60; i++) {
       c.fillStyle = rnd() < 0.5 ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.07)";
       c.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 1.5, 1 + rnd() * 1.5);
+    }
+  }
+  if (styleName === "sarabhai") {
+    // Hostel annexure, p. 2: pale full-height bays between brick sections.
+    for (let bay = 0; bay < TILE_BAYS; bay++) {
+      if (bay % 4 !== 0) rect(bay * BAY, 0, BAY, FLOOR * TILE_FLOORS, "#e7dfcd", 130);
     }
   }
   // large soft colour blotches (weathering) on every material
