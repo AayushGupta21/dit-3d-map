@@ -252,7 +252,8 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
       .replace("#include <metalnessmap_fragment>", "float metalnessFactor = mix(metalness, 0.4, vFx.x);")
       .replace("vec3 totalEmissiveRadiance = emissive;", "vec3 totalEmissiveRadiance = emissive * vFx.y;");
   };
-  const usedStyles = new Set(data.buildings.filter((b) => !isChanakya(b)).map((b) => (STYLES[b.style] ? b.style : "concrete")));
+  const styleFor = b => b.id === "VED" ? "vedanta" : STYLES[b.style] ? b.style : "concrete";
+  const usedStyles = new Set(data.buildings.filter((b) => !isChanakya(b)).map(styleFor));
   if (data.context && data.context.length) usedStyles.add("house");
   const facades = {};
   for (const name of usedStyles) {
@@ -279,7 +280,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
 
   for (const b of data.buildings) {
     const h = buildingHeight(b);
-    const styleName = STYLES[b.style] ? b.style : "concrete";
+    const styleName = styleFor(b);
     const st = STYLES[styleName];
     const group = new THREE.Group();
     group.userData = { kind: "building", id: b.id };

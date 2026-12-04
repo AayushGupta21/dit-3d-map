@@ -497,11 +497,9 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
     for (const y of [0.96,1.23,1.59])
       ebox(D,e,mid,dep+1.02,y,deck,0.05,0.05,"#c2c4bd",0.7);
     for (let f=1;f<levels;f++) for(let j=0;j<3;j++) {
-      const s=mid+span*(j-1), y=(f+0.55)*FLOOR, w=span*0.82;
-      ebox(D,e,s,0.52,y,w,1.22,0.08,"#344652",0.8);
-      ebox(D,e,s,0.65,y+0.72,w+0.28,0.21,0.48,"#efe2c9");
-      ebox(D,e,s,0.57,y-0.65,w+0.15,0.10,0.19,"#ddd2bd");
-      for(let k=1;k<7;k++) ebox(D,e,s+w*(k/7-0.5),0.58,y,0.055,1.22,0.04,"#c7c5b9",0.4);
+      const s=mid+span*(j-1), base=f*FLOOR, w=span*0.88;
+      ebox(D,e,s,0.24,base+L.y1+0.10,w,0.20,0.52,"#efe2c9");
+      ebox(D,e,s,0.09,base+L.y0-0.06,w,0.12,0.22,"#ddd2bd");
     }
   } else if (front && !(hostel && corridorEdges.has(front))) {
     const e = front;

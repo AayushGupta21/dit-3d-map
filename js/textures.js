@@ -13,6 +13,7 @@ export const STYLES = {
   brick:      { mat: "brick", wall: "#b0553c", band: "#e6dccc", glass: "#33414f", frame: "#efe6da", roof: "#9f4a33", winW: 0.42, winH: 0.5, bandH: 0.35, chajja: true, lintel: true, litP: 0.45, cool: 0.5 },
   // DIT look from the campus videos: red-brick piers, tall glass, white slab bands
   brickglass: { mat: "brick", wall: "#a84f37", band: "#ebe4d8", glass: "#3a4f68", frame: "#d9dcde", roof: "#bdb6ab", winW: 0.66, winH: 0.66, mull: 3, bandH: 0.45, litP: 0.45, cool: 0.6 },
+  vedanta: { mat: "brick", wall: "#a65b47", band: "#dfcfb6", glass: "#324650", frame: "#e2d9c7", roof: "#bbb3a6", winW: 0.92, winH: 0.35, ribbon: true, bandH: 0.16, litP: 0.38, cool: 0.58 },
   brickround: { mat: "brick", wall: "#ad5239", band: "#ece5da", glass: "#3c5470", frame: "#e5e6e4", roof: "#c4bdb2", winW: 0.7, winH: 0.55, mull: 3, bandH: 0.5, litP: 0.45, cool: 0.6 },
   concrete:   { mat: "plaster", wall: "#dcd3c2", band: "#c8bea9", glass: "#3b4b5c", frame: "#ece6da", roof: "#c4bcae", winW: 0.55, winH: 0.5, bandH: 0.35, chajja: true, litP: 0.45, cool: 0.5 },
   hostel:     { mat: "brick", wall: "#b45a40", band: "#efe8dc", glass: "#3d4c5d", frame: "#f2ece2", roof: "#cfc6b6", winW: 0.42, winH: 0.5, balcony: true, bandH: 0.5, litP: 0.62, cool: 0.25 },
