@@ -567,6 +567,19 @@ $("btnLawnView").onclick = () => {
     heading: Math.atan2(-dx,-dy)+0.28, tilt: 1.34, duration: 1000 });
   hideHint();
 };
+$("hostelView").onchange = event => {
+  const residence = world.buildingById.get(event.target.value);
+  if (!residence) return;
+  event.target.value = "";
+  $("moreMenu").hidden = true;
+  $("btnMore").setAttribute("aria-expanded","false");
+  setMinutes(times.noon-65);
+  const [x,y] = residence.data.c;
+  controls.flyTo({target:[x,-y],heading:(residence.group.userData.entranceHeading ?? 0)-0.34,
+    distance: Math.max(43, residence.height*2.1)*(innerWidth<innerHeight?1.32:1),
+    tilt:0.81,duration:900});
+  hideHint();
+};
 // Use the modelled entrance orientation so these views track footprint corrections.
 for (const [button,id] of [["btnHostels","MESS"],["btnAcademic","VASTU"]]) {
   const building = world.buildingById.get(id);

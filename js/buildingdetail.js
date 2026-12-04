@@ -421,12 +421,15 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
     for (let f = 0; f < levels; f++)
       ebox(D, e, e.len / 2, 0.35, (f + 0.56) * FLOOR, width * 0.39, 0.95, 0.04, "#52534d", 0.4);
   }
+  const girlsResidence = b.id === "KAS1" || b.id === "SAR";
+  const hasHostelCourt = ["H1","H6","KAS1","SAR"].includes(b.id);
+  const entryEdge = hasHostelCourt ? (front || longest) : null;
   // ---- hostel corridors / balconies ----
   const corridorEdges = new Set();
-  if (hostel && (!lite || steppedHostel)) {
+  if (hostel && (!lite || steppedHostel || girlsResidence)) {
     const corr = E.filter((e) => e.nb >= 3).sort((p, q) => q.len - p.len)[0];
     for (const e of E) {
-      if (e.nb < 3 || (lite && e !== corr)) continue;
+      if (e.nb < 3 || (lite && e !== corr && e !== entryEdge)) continue;
       const isCorr = e === corr;
       if (isCorr) corridorEdges.add(e);
       const baseDepth = isCorr ? 1.7 : 1.05;
@@ -456,10 +459,18 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
           if (f === levels - 1) ebox(D, e, e.len / 2, dep / 2, h - 0.12, e.len - 0.1, 0.24, dep + 0.15, pc); // top canopy
         } else {
           for (let j = 0; j < e.nb; j++) {
-            if (j % 2 !== (f % 2)) continue;
+            // The courtyard balconies stack in vertical bays in frames 073–085.
+            if (j % 2 !== (steppedHostel || girlsResidence ? 0 : f % 2)) continue;
             const s = (j + 0.5) * e.bw, bw = e.bw - 0.5;
             ebox(D, e, s, dep / 2, y + 0.08, bw, 0.16, dep, pc);
-            ebox(D, e, s, dep - 0.05, y + 0.16 + 0.45, bw, 0.9, 0.1, balC);
+            const openRail = steppedHostel || b.id === "SAR";
+            const parapet = openRail ? 0.45 : 0.9;
+            ebox(D, e, s, dep - 0.05, y + 0.16 + parapet/2, bw, parapet, 0.1, balC);
+            if (openRail) {
+              for (const t of [-0.45,0,0.45])
+                ebox(D,e,s+t*bw,dep-0.05,y+0.86,0.05,0.52,0.05,"#606765");
+              ebox(D,e,s,dep-0.05,y+0.85,bw,0.04,0.05,"#777d76");
+            }
             ebox(D, e, s, dep - 0.02, y + 0.3, bw + 0.02, 0.14, 0.1, bandC);
             for (const sd of [-1, 1]) ebox(D, e, s + sd * (bw / 2 - 0.05), dep / 2, y + 0.16 + 0.45, 0.1, 0.9, dep, balC);
             ebox(D, e, s, dep - 0.05, y + 1.1, bw + 0.04, 0.05, 0.14, "#3b3f45", 0.6);
@@ -604,6 +615,35 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
       ebox(D,e,s,0.24,base+L.y1+0.10,w,0.20,0.52,"#efe2c9");
       ebox(D,e,s,0.09,base+L.y0-0.06,w,0.12,0.22,"#ddd2bd");
     }
+  } else if (entryEdge) {
+    const e = entryEdge, mid = e.len/2, width = Math.min(6,e.len*0.47);
+    const rose = b.id === "H1", brick = girlsResidence;
+    const accent = brick ? "#994f40" : rose ? "#c39182" : "#c6c1b2";
+    const canopy = rose ? "cyl16" : "box";
+    // Recessed lobby, canopy and continuous landing across the courtyard side.
+    ebox(D,e,mid,0.27,1.62,width*0.65,2.84,0.57,"#364347",0.45);
+    ebox(D,e,mid,0.585,1.62,0.07,2.84,0.06,"#bcc1b7");
+    D.prim(canopy,EP(e,mid,0.95,3.38),width+0.55,0.34,3.6,e.rot,accent);
+    for(const side of [-1,1])
+      ebox(D,e,mid+side*width*0.38,1.89,1.72,0.28,3.28,0.28,"#e2dacf");
+    ebox(D,e,mid,1.12,0.16,width+0.35,0.32,2.3,"#bdb7aa");
+    ebox(D,e,mid,2.52,0.08,width+0.65,0.16,0.52,"#cfc8b9");
+    // Confine paving and planted pockets to the apron immediately outside the lobby.
+    ebox(D,e,mid,2.22,0.105,width+3,0.045,4.46,brick ? "#c5afa2" : "#b9b6a9");
+    for(const side of [-1,1]) {
+      const along = mid+side*(width/2+0.87);
+      ebox(D,e,along,1.85,0.18,1.12,0.23,3.1,"#d2c9bb");
+      ebox(D,e,along,1.85,0.31,0.97,0.04,2.9,"#737d50");
+      for(const offset of [1.0,2.6])
+        D.prim("ico",EP(e,along,offset,0.73),0.89,0.96,0.89,e.rot,"#516c40");
+    }
+    if (b.id === "KAS1") {
+      // DIT view book, p. 6: white lettering on brick beside a dark vertical section.
+      const stripe = Math.min(width*0.62,e.len*0.12);
+      ebox(D,e,mid-stripe,0.35,h/2,0.86,h,0.74,"#555954");
+      ebox(D,e,mid,0.46,h*0.72,Math.min(6,e.len*0.55),1.52,0.96,"#984e3e");
+      nameplate={p:EP(e,mid,0.96,h*0.72),rot:e.rot,text:"KASTURBA",color:"#f6f0df"};
+    }
   } else if (front && !(hostel && corridorEdges.has(front))) {
     const e = front;
     const mid = [e.a[0] + e.tx * e.len / 2, e.a[1] + e.ty * e.len / 2];
@@ -672,5 +712,5 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
     }
   }
 
-  return { nameplate, detail: D.build(), roof: lite || R.empty ? null : R.build(), roofKind };
+  return { entryEdge, nameplate, detail: D.build(), roof: lite || R.empty ? null : R.build(), roofKind };
 }

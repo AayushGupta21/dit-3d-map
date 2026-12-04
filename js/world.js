@@ -328,6 +328,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     const entrance = entrySteps.reduce((nearest, point) =>
       !nearest || distanceToCenter(point) < distanceToCenter(nearest) ? point : nearest, null);
     const det = buildingDetail(b, h, st, { lite, rnd, roads: roadLines, porticos, entrance });
+    if (det.entryEdge) group.userData.entranceHeading = -det.entryEdge.rot;
     if (det.nameplate) {
       const cv = document.createElement("canvas"); cv.width = 512; cv.height = 96;
       const ctx = cv.getContext("2d"); ctx.fillStyle = det.nameplate.color || "#813e32"; ctx.font = "bold 74px sans-serif";
