@@ -195,7 +195,7 @@ function hipRoof(B, pts, h, col, pitch = 0.32) {
   const axis = (long ? Bv.clone().sub(A).add(Cv.clone().sub(D)) : Cv.clone().sub(Bv).add(D.clone().sub(A))).normalize();
   const half = Math.max(0, len / 2 - wid / 2);
   const R1 = ctr.clone().addScaledVector(axis, -half), R2 = ctr.clone().addScaledVector(axis, half);
-  const top = h + (wid / 2) * pitch * 2;
+  const top = h + (wid / 2) * pitch;
   const v = (p, y) => [p.x, y, -p.y];
   const near = (P) => (P.distanceTo(R1) < P.distanceTo(R2) ? R1 : R2);
   const corners = [A, Bv, Cv, D];
@@ -299,7 +299,8 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
   if (pitched) {
     const ov = offsetPoly(pts, 0.7);
     roofKind = lite ? null : "tile";
-    hipRoof(R, ov, h - 0.15, lite ? "#a8472f" : "#b5553a");
+    const shallowRoof = b.id === "VASTU" || b.id === "VA2";
+    hipRoof(R, ov, h - 0.15, lite ? "#a8472f" : "#b5553a", shallowRoof ? 0.15 : 0.32);
     polyCap(D, ov, h - 0.15, copeC, false);
     ringWall(D, ov, h - 0.4, h - 0.15, copeC);
     ringCap(D, ov, offsetPoly(pts, 0.6), h - 0.4, copeC, false);
@@ -528,9 +529,11 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
       if (!isMess) {
         const glazed = isArch ? [e, E[(E.indexOf(e)+1)%E.length]] : [e];
         for (const face of glazed) {
-          const w = Math.min(5.4,face.len*0.24), half = w/2;
+          const w = isArch ? Math.min(9, face.len * 0.33) : Math.min(4, face.len * 0.19);
+          const half = w / 2;
           const center = face === e ? face.len-w*0.75 : w*0.75;
-          const sill = beam+1.2, spring = h-(isArch ? half+0.65 : 0.8);
+          const sill = isArch ? h * 0.43 : 0.62;
+          const spring = h - (isArch ? half + 0.65 : 0.8);
           const glass = isArch ? "#598889" : "#5c7478";
           ebox(D,face,center,0.19,(sill+spring)/2,w,spring-sill,0.42,glass,0.78);
           if (isArch) for (let k=0;k<16;k++) {

@@ -305,7 +305,11 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     walls.castShadow = walls.receiveShadow = true;
     group.add(walls);
 
-    const det = buildingDetail(b, h, st, { lite, rnd, roads: roadLines, porticos, entrance: stairs.get(entryNames[b.id])?.reduce((near, p) => Math.hypot(p[0]-b.c[0], p[1]-b.c[1]) < Math.hypot(near[0]-b.c[0], near[1]-b.c[1]) ? p : near) });
+    const entrySteps = stairs.get(entryNames[b.id]) || [];
+    const distanceToCenter = point => Math.hypot(point[0] - b.c[0], point[1] - b.c[1]);
+    const entrance = entrySteps.reduce((nearest, point) =>
+      !nearest || distanceToCenter(point) < distanceToCenter(nearest) ? point : nearest, null);
+    const det = buildingDetail(b, h, st, { lite, rnd, roads: roadLines, porticos, entrance });
     if (det.nameplate) {
       const cv = document.createElement("canvas"); cv.width = 512; cv.height = 96;
       const ctx = cv.getContext("2d"); ctx.fillStyle = det.nameplate.color || "#813e32"; ctx.font = "bold 74px sans-serif";
