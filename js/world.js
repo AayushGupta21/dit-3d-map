@@ -2,7 +2,7 @@
 // Scene space: x = east (m), y = up (m), z = south (m). Data space: [x east, y north].
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { makeFacade, makeGlow, makeRoofTexture, makeTileTexture, makeGrainTexture, STYLES, FLOOR } from "./textures.js?v=1796159097";
+import { makeFacade, makeGlow, makeRoofTexture, makeTileTexture, makeGrainTexture, STYLES, campusStyle, FLOOR } from "./textures.js?v=1796159097";
 import { buildingDetail, facadeWalls } from "./buildingdetail.js?v=1796159097";
 import { isChanakya, buildChanakya, chanakyaLawn } from "./chanakya.js?v=1796159097";
 import { buildRoads, kerbRuns } from "./roads.js?v=1796159097";
@@ -252,8 +252,7 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
       .replace("#include <metalnessmap_fragment>", "float metalnessFactor = mix(metalness, 0.4, vFx.x);")
       .replace("vec3 totalEmissiveRadiance = emissive;", "vec3 totalEmissiveRadiance = emissive * vFx.y;");
   };
-  const styleFor = b => b.id === "VED" ? "vedanta" : STYLES[b.style] ? b.style : "concrete";
-  const usedStyles = new Set(data.buildings.filter((b) => !isChanakya(b)).map(styleFor));
+  const usedStyles = new Set(data.buildings.filter((b) => !isChanakya(b)).map(campusStyle));
   if (data.context && data.context.length) usedStyles.add("house");
   const facades = {};
   for (const name of usedStyles) {
@@ -275,12 +274,13 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
   if (roofMat) roofMat.onBeforeCompile = tileMat.onBeforeCompile = detailOBC;
   const roadLines = data.roads.filter((r) => r.w > 2.5 && r.pts.length > 1).map((r) => r.pts);
   const porticos = (data.connectors || []).filter((c) => c.type === "portico").map((c) => [(c.pts[0][0] + c.pts[c.pts.length - 1][0]) / 2, (c.pts[0][1] + c.pts[c.pts.length - 1][1]) / 2]);
-  const vedantaEntry = data.connectors?.find(c => c.type === "stairs" && /Vedanta entrance/i.test(c.name))?.pts[0];
+  const entryNames = { VED: "Vedanta entrance ramp & steps", MESS: "Annapurna steps", VA2: "Charak courtyard stairs" };
+  const stairs = new Map((data.connectors || []).filter(c => c.type === "stairs").map(c => [c.name, c.pts]));
   const hashId = (s) => [...s].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
 
   for (const b of data.buildings) {
     const h = buildingHeight(b);
-    const styleName = styleFor(b);
+    const styleName = campusStyle(b);
     const st = STYLES[styleName];
     const group = new THREE.Group();
     group.userData = { kind: "building", id: b.id };
@@ -305,16 +305,16 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
     walls.castShadow = walls.receiveShadow = true;
     group.add(walls);
 
-    const det = buildingDetail(b, h, st, { lite, rnd, roads: roadLines, porticos, entrance: b.id === "VED" ? vedantaEntry : null });
+    const det = buildingDetail(b, h, st, { lite, rnd, roads: roadLines, porticos, entrance: stairs.get(entryNames[b.id])?.reduce((near, p) => Math.hypot(p[0]-b.c[0], p[1]-b.c[1]) < Math.hypot(near[0]-b.c[0], near[1]-b.c[1]) ? p : near) });
     if (det.nameplate) {
       const cv = document.createElement("canvas"); cv.width = 512; cv.height = 96;
-      const ctx = cv.getContext("2d"); ctx.fillStyle = "#813e32"; ctx.font = "bold 74px sans-serif";
-      ctx.textAlign = "center"; ctx.fillText("VEDANTA", 256, 75);
+      const ctx = cv.getContext("2d"); ctx.fillStyle = det.nameplate.color || "#813e32"; ctx.font = "bold 74px sans-serif";
+      ctx.textAlign = "center"; ctx.fillText(det.nameplate.text || "VEDANTA", 256, 75, 495);
       const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = anisotropy;
       const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.8),
         new THREE.MeshStandardMaterial({map: tex, transparent: true, depthWrite: false}));
       sign.position.fromArray(det.nameplate.p); sign.rotation.y = det.nameplate.rot;
-      sign.name = "Vedanta entrance lettering"; group.add(sign);
+      sign.name = b.id === "VED" ? "Vedanta entrance lettering" : b.name + " lettering"; group.add(sign);
     }
     const dm = new THREE.Mesh(det.detail, detailMat);
     dm.castShadow = dm.receiveShadow = true;
@@ -323,20 +323,6 @@ export function buildWorld(scene, data, { lite = false, anisotropy = 4 } = {}) {
       const rm = new THREE.Mesh(det.roof, det.roofKind === "tile" ? tileMat : roofMat);
       rm.castShadow = rm.receiveShadow = true;
       group.add(rm);
-    }
-    if (b.id === "AUD" || /rooftop/i.test(b.name)) { // rooftop cafe: a few umbrellas (one merged mesh)
-      const [ccx, ccy] = b.c;
-      const geos = [];
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2, r = 7;
-        const x = ccx + Math.cos(a) * r, z = -(ccy + Math.sin(a) * r);
-        const cone = new THREE.ConeGeometry(1.6, 0.8, 8); cone.translate(x, h + 2.6, z);
-        const pole = new THREE.CylinderGeometry(0.05, 0.05, 2.4, 5); pole.translate(x, h + 1.2, z);
-        geos.push(cone.toNonIndexed(), pole.toNonIndexed());
-      }
-      const u = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ color: "#d9483b", roughness: 0.8 }));
-      u.castShadow = true;
-      group.add(u);
     }
     group.traverse((o) => { if (o.isMesh) o.userData = { kind: "building", id: b.id }; });
     scene.add(group);

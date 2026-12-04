@@ -27,6 +27,23 @@ export const STYLES = {
   round:      { mat: "plaster", wall: "#e8e3da", band: "#d3ccbf", glass: "#41566d", frame: "#f6f3ee", roof: "#c7c1b6", winW: 0.6, winH: 0.35, bandH: 0.35, litP: 0.45, cool: 0.5 },
 };
 
+// Material families visible in the campus tours. Wings share an atlas so the
+// long hostel rows retain a continuous rhythm and cost one material per family.
+Object.assign(STYLES, {
+  bhabha: { ...STYLES.creamstep, wall: "#efe4d6", band: "#d6b8ac", winW: 0.49, chajja: false },
+  raman: { ...STYLES.creamstep, wall: "#e7e4d7", band: "#c9c3b7", winW: 0.52, chajja: false },
+  mess: { ...STYLES.brick, wall: "#a85640", band: "#d0b9a5", winH: 0.3, ribbon: true, chajja: false },
+  visvesvaraya: { ...STYLES.brickcream, pierW: 1.12, winW: 0.58, wall: "#e8d7b6", chajja: false },
+  sarabhai: { ...STYLES.brickgrid, wall: "#a35b48", winW: 0.5, bandH: 0.20 },
+  campusBrick: { ...STYLES.brick, wall: "#a05b43", band: "#ddcdb9", winH: 0.49, bandH: 0.16 },
+});
+export function campusStyle(b) {
+  if (/^H(?:[1-5])$/.test(b.id)) return "bhabha";
+  if (/^H(?:[6-9]|10|11)$/.test(b.id)) return "raman";
+  const styles = { SAR: "hostel", VED: "vedanta", MESS: "mess", B1: "visvesvaraya", R1: "sarabhai", R2: "sarabhai" };
+  return styles[b.id] || (b.style === "brick" ? "campusBrick" : STYLES[b.style] ? b.style : "concrete");
+}
+
 /** Window opening inside one bay/storey cell, in metres (y measured up from the floor level). */
 export function winLayout(st) {
   const bandH = st.bandH ?? 0.35;
@@ -58,7 +75,7 @@ function brickPattern(ctx, baseHex, lite, rnd) {
   const cv = document.createElement("canvas"); cv.width = pw; cv.height = ph;
   const x = cv.getContext("2d");
   const base = hexRGB(baseHex);
-  x.fillStyle = css(mixc(base, [205, 190, 172], 0.45)); x.fillRect(0, 0, pw, ph); // mortar
+  x.fillStyle = css(mixc(base, [185, 164, 145], 0.34)); x.fillRect(0, 0, pw, ph); // mortar
   for (let r = 0; r < rows; r++) {
     const off = (r % 2) * (bl / 2);
     for (let k = -1; k <= cols; k++) {
@@ -67,7 +84,7 @@ function brickPattern(ctx, baseHex, lite, rnd) {
       if (rnd() < 0.07) c = shade(c, 0.7);          // over-burnt bricks
       if (rnd() < 0.05) c = mixc(c, [214, 160, 120], 0.35); // pale bricks
       x.fillStyle = css(c);
-      x.fillRect(k * bl + off, r * ch, bl - 1, ch - 1);
+      x.fillRect(k * bl + off, r * ch, bl - 0.55, ch - 0.45);
     }
   }
   return ctx.createPattern(cv, "repeat");

@@ -250,7 +250,7 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
   const hostel = b.cat === "hostel";
   const pitched = b.roof === "red" && pts.length === 4;
   const wallC = st.wall, bandC = st.band;
-  const parC = brickish ? bandC : st.mat === "stone" ? hexMix(wallC, "#000000", 0.1) : wallC;
+  const parC = b.id === "B1" ? "#9b5846" : brickish ? bandC : st.mat === "stone" ? hexMix(wallC, "#000000", 0.1) : wallC;
   const copeC = hexMix(bandC, "#ffffff", 0.35);
   const plinthC = st.mat === "stone" ? "#5a4b42" : "#8c857a";
   const pilC = st.piers || (brickish ? hexMix(wallC, "#3a1a10", 0.15) : bandC);
@@ -322,7 +322,7 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
   const area = Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
   const roofY = pitched ? null : h;
   const taken = [];
-  if (roofY != null) {
+  if (roofY != null && b.id !== "AUD") {
     const spot = findSpot(pts, 3.2, rnd, b.c);
     if (spot) {
       taken.push([spot, 4]);
@@ -384,6 +384,18 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
     }
   }
 
+  if (b.id === "AUD") {
+    // Open-sided rooftop dining shelter, cinematic tour frames 145–151.
+    const [x,north] = b.c, z = -north, floor = h+0.15, steel = "#414649";
+    for (const dx of [-6,0,6]) for (const dz of [-3.5,3.5])
+      D.prim("box",[x+dx,floor+1.7,z+dz],0.14,3.4,0.14,0,steel);
+    D.prim("box",[x,floor+3.47,z],13.2,0.17,8.1,0,"#777e7c");
+    for (const dx of [-4,0,4]) {
+      D.prim("cyl12",[x+dx,floor+0.83,z],1.4,0.09,1.4,0,"#998a72");
+      D.prim("cyl8",[x+dx,floor+0.4,z],0.12,0.8,0.12,0,steel);
+    }
+  }
+
   // ---- which edge is the front? (nearest a road) ----
   let front = null, fd = Infinity;
   for (const e of E) {
@@ -397,18 +409,29 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
     if (d < fd) { fd = d; front = e; }
   }
 
+  // Aerials show groups of wings sharing a finish. Keep each traced outline
+  // (several Raman footprints already contain the setbacks).
+  const steppedHostel = /^H[0-9]+$/.test(b.id);
+  if (steppedHostel) {
+    const e = longest, width = Math.min(3.5, e.len * 0.22);
+    // Pale projecting stair bay and small landing windows, cinematic frames 073–085.
+    ebox(D, e, e.len / 2, 0.16, h / 2, width, h, 0.34, "#e1d9c8");
+    for (let f = 0; f < levels; f++)
+      ebox(D, e, e.len / 2, 0.35, (f + 0.56) * FLOOR, width * 0.39, 0.95, 0.04, "#52534d", 0.4);
+  }
   // ---- hostel corridors / balconies ----
   const corridorEdges = new Set();
-  if (hostel && !lite) {
+  if (hostel && (!lite || steppedHostel)) {
     const corr = E.filter((e) => e.nb >= 3).sort((p, q) => q.len - p.len)[0];
     for (const e of E) {
-      if (e.nb < 3) continue;
+      if (e.nb < 3 || (lite && e !== corr)) continue;
       const isCorr = e === corr;
       if (isCorr) corridorEdges.add(e);
-      const dep = isCorr ? 1.7 : 1.05;
+      const baseDepth = isCorr ? 1.7 : 1.05;
       const pc = hexMix(bandC, "#ffffff", 0.15);
       const balC = brickish ? bandC : wallC;
       for (let f = isCorr ? 0 : 1; f < levels; f++) {
+        const dep = baseDepth + (steppedHostel ? 0.19 * (levels - f - 1) : 0);
         const y = f * FLOOR + 0.02;
         if (isCorr) {
           if (f > 0) {
@@ -480,7 +503,50 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
 
   // ---- entrance porch: canopy on two columns, steps, glass door with a lit lobby ----
   let nameplate = null;
-  if (front && b.id === "VED") {
+  // Tour frames 028, 031 and 067 identify the buildings by their signage.
+  // Each assembly uses local edge coordinates and the building's own footprint.
+  if (front && ["VA2", "VASTU", "MESS", "FRK"].includes(b.id)) {
+    const e = front, mid = e.len / 2;
+    const width = Math.min(e.len * 0.64, 11);
+    if (b.id === "FRK") {
+      const w = Math.min(3.8, e.len * 0.68);
+      ebox(D,e,mid,0.17,1.55,w,1.2,0.36,"#39413a");
+      ebox(D,e,mid,0.45,0.98,w+0.25,0.13,0.85,"#bcad91");
+      ebox(D,e,mid,0.46,2.32,w+0.42,0.16,1.00,"#865447");
+    } else {
+      const isMess = b.id === "MESS", isArch = b.id === "VASTU";
+      const depth = isMess ? 1.8 : 2.3;
+      const beam = isMess ? 5.3 : 4.3;
+      const brick = isMess ? "#984a34" : "#985641";
+      for (const side of [-1, 1])
+        ebox(D,e,mid + side*(width/2-0.45),depth-0.36,beam/2,0.9,beam,0.78,isMess ? brick : "#e6dec8");
+      ebox(D,e,mid,depth/2,beam,width,1.12,depth,brick);
+      nameplate = {p:EP(e,mid,depth+0.015,beam),rot:e.rot,color:"#eee7d8",
+                   text:isMess ? "ANNAPURNA" : isArch ? "VASTU" : "CHARAK"};
+      // The two academic blocks have tall stairwell glazing. VASTU's
+      // distinctive turquoise window turns the corner and has an arched head.
+      if (!isMess) {
+        const glazed = isArch ? [e, E[(E.indexOf(e)+1)%E.length]] : [e];
+        for (const face of glazed) {
+          const w = Math.min(5.4,face.len*0.24), half = w/2;
+          const center = face === e ? face.len-w*0.75 : w*0.75;
+          const sill = beam+1.2, spring = h-(isArch ? half+0.65 : 0.8);
+          const glass = isArch ? "#598889" : "#5c7478";
+          ebox(D,face,center,0.19,(sill+spring)/2,w,spring-sill,0.42,glass,0.78);
+          if (isArch) for (let k=0;k<16;k++) {
+            const arc = n => EP(face,center+half*Math.cos(n*Math.PI/16),0.41,spring+half*Math.sin(n*Math.PI/16));
+            D.tri(EP(face,center,0.41,spring),arc(k),arc(k+1),glass,0.78,0,out3(face));
+          }
+          for (let k=-2;k<=2;k++) {
+            const dx=k*w/6, top=spring+(isArch ? Math.sqrt(half*half-dx*dx) : 0);
+            ebox(D,face,center+dx,0.43,(sill+top)/2,0.055,top-sill,0.045,"#b6b4a2");
+          }
+          for(let y=sill+1.45;y<spring;y+=1.45)
+            ebox(D,face,center,0.43,y,w,0.055,0.045,"#b6b4a2");
+        }
+      }
+    }
+  } else if (front && b.id === "VED") {
     // Cinematic tour frame 025: ribbon glazing over a deep cream fascia,
     // square arcade piers, a brick landing and stainless-steel guard rails.
     const e = front, mid = e.len / 2, width = e.len - 1, dep = 3.1;
@@ -535,6 +601,25 @@ export function buildingDetail(b, h, st, { lite = false, rnd, roads = [], portic
           ebox(D, e, s, offset, height + 0.005, pw - 0.12, 0.01, 0.045, "#dfd6c4");
         }
       }
+    }
+  }
+
+  if (b.id === "B1") {
+    // Frame 034 shows the name on the brick parapet nearest the skywalk.
+    const e = longest;
+    nameplate = { p: EP(e, Math.min(5, e.len / 2), 0.08, h + 0.52),
+      rot: e.rot, text: "VISVESVARAYA", color: "#eee4cc" };
+    for (const face of E) {
+      for (let j=1; j<face.nb; j++)
+        ebox(D,face,j*face.bw,0.12,h/2,0.92,h,0.26,"#9f604a");
+    }
+  }
+  if (st.grid) {
+    // Project the cream frame slightly from the brickwork so it reads in
+    // oblique views of the hostel wings, including lightweight rendering.
+    for (const face of E) {
+      for (let j=0; j<face.nb; j+=2)
+        ebox(D,face,Math.max(0.14,j*face.bw),0.09,h/2,0.25,h,0.19,bandC);
     }
   }
 
